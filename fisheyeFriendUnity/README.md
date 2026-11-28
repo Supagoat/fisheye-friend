@@ -290,10 +290,12 @@ fit the card's largest buffer, and the radial filter (not offered in the panel) 
 GPU can't do a job it falls back to the CPU and says why in the status line.
 
 The shader also holds the model itself (the `MapModel` kernel: lens, projection, strength, amounts and curves).
-In 32-bit floats it lands within 0.0013 px of the golden points on an 8000-pixel frame, but a geometry built from
-it differs from the CPU's by up to 0.003 px, which can move 16-bit results by a few units. So the app builds the
-geometry on the CPU (a fraction of a second, once per adjustment) and uses the GPU where the time goes. The tests
-check both kernels.
+It has its own sin, cos and atan, in plain arithmetic: GPUs' built-in ones are approximations (Metal's fast-math sin
+and cos are only specified to 2^-13), and on an Apple M4 they put the model's points up to 0.08 px out on an
+8000-pixel frame. With its own it is as good as 32-bit floats allow on any GPU: within 0.002 px of the golden
+points, but a geometry built from it differs from the CPU's by up to 0.003 px, which can move 16-bit results by a
+few units (measured in float32 by `Tools/Bench/gpu_model_f32.py`). So the app builds the geometry on the CPU (a
+fraction of a second, once per adjustment) and uses the GPU where the time goes. The tests check both kernels.
 
 ---
 
@@ -316,7 +318,7 @@ check both kernels.
 |---|---|---|
 | `Cpu_ModelMatchesGoldenPoints` | the C# model | < 0.0001 px of the golden points (8000 px frame) |
 | `Cpu_GeometryMatchesGoldenPoints` | the interpolated grid the renderer uses | < 0.002 px |
-| `Cpu_RenderMatchesGolden` | the CPU defish | the golden renders (1 level for the odd value another computer's maths library rounds differently) |
+| `Cpu_RenderMatchesGolden` | the CPU defish | the golden renders: at most 1 level apart, at least 99.99% (8-bit) / 99% (16-bit) of samples identical (another computer's float arithmetic rounds the odd value differently, 257 times as often at 16 bits) |
 | `Cpu_NoCorrectionGivesThePhotoBack` | 0% amounts | the photo, exactly |
 | `Gpu_ModelMatchesGoldenPoints` | the shader's model | < 0.01 px |
 | `Gpu_GeometryMatchesCpuGeometry` | a grid made on the GPU | < 0.01 px of the CPU's, same fold check |
@@ -329,7 +331,9 @@ Each test prints what it measured. **Fisheye Friend > Check GPU Against CPU** ru
 24 MP photo on the CPU and the GPU, and writes everything to `Tools/TestData/gpu-report.txt`. The bench runs the same
 suite without Unity: `conformance Tools/TestData`
 (the CPU; `write` remakes the golden renders) and `gpu-emulate Tools/TestData` (the shader, emulated in 32-bit
-floats line for line by `Tools/Bench/GpuEmulator.cs`).
+floats line for line by `Tools/Bench/GpuEmulator.cs`). `python3 Tools/Bench/gpu_model_f32.py .` (numpy) runs the
+model kernel alone in 32-bit floats with its trig swappable (correctly rounded, approximate like a GPU's built-in
+functions, or the shader's own), and checks that the shader and the emulator hold the same constants as it does.
 
 **TIFF.** `Tools/TestData/tiff` holds 46 TIFFs covering every layout the app reads (written by Pillow/libtiff and by
 `make_tests.py`), the picture each must give, 10 files the writer must reproduce byte for byte, and 7 it must refuse.
@@ -360,7 +364,7 @@ Assets/FisheyeFriend/Tests     EditMode tests (Window > General > Test Runner)
 Assets/StreamingAssets         fisheye-friend-config.json, defish-hemi-model.json (the model), defish-hemi-596.json
                                (the original point pairs)
 Tools/Bench                    command-line bench: self-tests, the conformance suite, the GPU emulator, the quality
-                               experiment, timing
+                               experiment, timing; gpu_model_f32.py, the GPU's model in float32 (Python)
 Tools/TestData                 golden points (golden.py) and golden renders; tiff/, the TIFF test files
 Legacy (Unity 2021)            the previous project, unchanged
 ```

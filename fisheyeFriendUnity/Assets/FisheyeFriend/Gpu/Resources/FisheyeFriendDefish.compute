@@ -8,6 +8,10 @@
 // The GPU computes in 32-bit floats, the CPU in doubles. Where that would show, the inputs are arranged so the floats keep
 // the precision: source positions are carried as a whole pixel plus a fraction (so a position on a 10000 pixel wide
 // photo is still exact to a millionth of a pixel), and every lookup table is the CPU's own, uploaded as is.
+//
+// The model's sin, cos and atan are its own, in plain arithmetic (AccurateSin and the rest, below): GPUs' built-in ones
+// are approximations (Metal's fast-math sin and cos are only specified to 2^-13), and on an Apple M4 they put the model's
+// points up to 0.08 px out on an 8000 px frame. With its own it is as close as 32-bit floats allow on any GPU.
 
 #pragma kernel MapModel
 #pragma kernel Warp
@@ -23,6 +27,71 @@ float Clamp01(float v)
 {
     if (!(v > 0.0)) return 0.0;
     return v > 1.0 ? 1.0 : v;
+}
+
+// ======================================================================================================== trig
+//
+// sin, cos and atan for the model, in plain arithmetic so no GPU's approximations come into it: within 1.2e-7 of the
+// exact values (sin and cos on [-pi/2, pi/2], which holds every longitude and latitude the model uses) and 3e-7 (atan2),
+// where a float's own spacing near 1 is 1.2e-7. Checked in 32-bit floats by Tools/Bench/gpu_model_f32.py.
+
+// sin x for |x| <= pi/2: the series to x^13 (within 7e-10 there), by Horner's rule in x^2
+float AccurateSin(float x)
+{
+    float x2 = x * x;
+    float p = 1.6059044e-10;                // 1/13!
+    p = p * x2 - 2.5052108e-08;             // 1/11!
+    p = p * x2 + 2.7557319e-06;             // 1/9!
+    p = p * x2 - 1.984127e-04;              // 1/7!
+    p = p * x2 + 0.008333334;               // 1/5!
+    p = p * x2 - 0.16666667;                // 1/3!
+    return x + x * x2 * p;
+}
+
+// cos x for |x| <= pi/2: the series to x^14 (within 7e-11 there)
+float AccurateCos(float x)
+{
+    float x2 = x * x;
+    float p = -1.1470745e-11;               // 1/14!
+    p = p * x2 + 2.0876756e-09;             // 1/12!
+    p = p * x2 - 2.755732e-07;              // 1/10!
+    p = p * x2 + 2.4801588e-05;             // 1/8!
+    p = p * x2 - 0.0013888889;              // 1/6!
+    p = p * x2 + 0.041666668;               // 1/4!
+    p = p * x2 - 0.5;                       // 1/2!
+    return 1.0 + x2 * p;
+}
+
+// atan a for 0 <= a <= 1. Above tan(pi/12), atan a = pi/6 + atan z with z = (a sqrt3 - 1) / (a + sqrt3), so |z| stays
+// within tan(pi/12) = 0.268, where the series to z^13 is within 2e-10.
+float AtanUnit(float a)
+{
+    bool big = a > 0.2679492;               // tan(pi/12)
+    float z = big ? (a * 1.7320508 - 1.0) / (a + 1.7320508) : a;
+    float z2 = z * z;
+    float p = 0.07692308;                   // 1/13
+    p = p * z2 - 0.09090909;                // 1/11
+    p = p * z2 + 0.11111111;                // 1/9
+    p = p * z2 - 0.14285715;                // 1/7
+    p = p * z2 + 0.2;                       // 1/5
+    p = p * z2 - 0.33333334;                // 1/3
+    float r = z + z * z2 * p;
+    return big ? 0.5235988 + r : r;         // pi/6
+}
+
+// atan2(y, x), in every direction
+float AccurateAtan2(float y, float x)
+{
+    float ax = abs(x), ay = abs(y);
+    float r = AtanUnit(min(ax, ay) / max(max(ax, ay), 1e-30));
+    if (ay > ax) r = 1.5707964 - r;         // pi/2
+    if (x < 0.0) r = 3.1415927 - r;         // pi
+    return y < 0.0 ? -r : r;
+}
+
+float AccurateAtan(float t)
+{
+    return AccurateAtan2(t, 1.0);
 }
 
 // ======================================================================================================== the model
@@ -86,7 +155,7 @@ float LensRadius(float theta)
 
 float ProjectX(float lon, out float derivative)
 {
-    float s = sin(lon), c = cos(lon), u = s * s;
+    float s = AccurateSin(lon), c = AccurateCos(lon), u = s * s;
     float den = _Panini + c;
     float basis = (_Panini + 1.0) * s / den;
     float dBasis = (_Panini + 1.0) * (c * den + s * s) / (den * den);
@@ -104,8 +173,8 @@ float ProjectX(float lon, out float derivative)
 
 float ProjectY(float lon, float lat, out float dLat)
 {
-    float sl = sin(lon), cl = cos(lon), u = sl * sl;
-    float sp = sin(lat), cp = cos(lat), v = sp * sp;
+    float sl = AccurateSin(lon), cl = AccurateCos(lon), u = sl * sl;
+    float sp = AccurateSin(lat), cp = AccurateCos(lat), v = sp * sp;
     float side = (_PaniniVertical + 1.0) / (_PaniniVertical + cl);
     float tn = sp / cp, dTan = 1.0 / (cp * cp);
     float corr = 1.0, dCorr = 0.0, prev = 1.0;
@@ -152,7 +221,7 @@ float2 MapPoint(float u, float v)
 {
     float x = u - 0.5, y = (v - 0.5) * _Aspect;          // frame widths from the centre
     // longitude: K ProjectX(lon) = x
-    float lon = atan(x / _K);
+    float lon = AccurateAtan(x / _K);
     for (int it = 0; it < 60; it++)
     {
         float d;
@@ -164,7 +233,7 @@ float2 MapPoint(float u, float v)
         if (abs(dStep) < 1e-7) break;
     }
     // latitude: K ProjectY(lon, lat) = y
-    float lat = atan(y / (_K * 1.2));
+    float lat = AccurateAtan(y / (_K * 1.2));
     for (int it2 = 0; it2 < 60; it2++)
     {
         float d;
@@ -176,10 +245,10 @@ float2 MapPoint(float u, float v)
         if (abs(dStep) < 1e-7) break;
     }
     // the direction, and where the lens puts it
-    float cp = cos(lat);
-    float X = cp * sin(lon), Y = sin(lat), Z = cp * cos(lon);
+    float cp = AccurateCos(lat);
+    float X = cp * AccurateSin(lon), Y = AccurateSin(lat), Z = cp * AccurateCos(lon);
     float sinTh = sqrt(X * X + Y * Y);
-    float theta = atan2(sinTh, Z);
+    float theta = AccurateAtan2(sinTh, Z);
     float sx, sy;
     if (theta < 1e-9)
     {

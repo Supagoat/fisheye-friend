@@ -10,7 +10,9 @@ namespace FisheyeFriendBench
     /// FisheyeFriendDefish.compute translated line for line into C#, computing in 32-bit floats as the GPU does (every
     /// literal is a float: C# would otherwise silently promote to double). It runs the shader's kernels on the inputs
     /// GpuPlan prepares, so the GPU design (and those inputs) can be checked against the CPU defish without a GPU. The
-    /// real GPU's sin, cos, log and atan are approximations of their own, so it can differ from this in the last bits.
+    /// model uses the shader's own sin, cos and atan (the GPU's built-in ones are approximations, which put it up to 0.08 px
+    /// out on an Apple M4), so only the GPU's division, square root and the resampler's log can differ from this, in the
+    /// last bits.
     /// </summary>
     internal sealed class GpuEmulator
     {
@@ -21,6 +23,62 @@ namespace FisheyeFriendBench
         public GpuEmulator(GpuPlan.ModelParams m)
         {
             _m = m;
+        }
+
+        // The shader's own sin, cos and atan (AccurateSin and the rest), line for line.
+
+        private static float AccurateSin(float x)
+        {
+            float x2 = x * x;
+            float p = 1.6059044e-10f;
+            p = p * x2 - 2.5052108e-08f;
+            p = p * x2 + 2.7557319e-06f;
+            p = p * x2 - 1.984127e-04f;
+            p = p * x2 + 0.008333334f;
+            p = p * x2 - 0.16666667f;
+            return x + x * x2 * p;
+        }
+
+        private static float AccurateCos(float x)
+        {
+            float x2 = x * x;
+            float p = -1.1470745e-11f;
+            p = p * x2 + 2.0876756e-09f;
+            p = p * x2 - 2.755732e-07f;
+            p = p * x2 + 2.4801588e-05f;
+            p = p * x2 - 0.0013888889f;
+            p = p * x2 + 0.041666668f;
+            p = p * x2 - 0.5f;
+            return 1f + x2 * p;
+        }
+
+        private static float AtanUnit(float a)
+        {
+            bool big = a > 0.2679492f;
+            float z = big ? (a * 1.7320508f - 1f) / (a + 1.7320508f) : a;
+            float z2 = z * z;
+            float p = 0.07692308f;
+            p = p * z2 - 0.09090909f;
+            p = p * z2 + 0.11111111f;
+            p = p * z2 - 0.14285715f;
+            p = p * z2 + 0.2f;
+            p = p * z2 - 0.33333334f;
+            float r = z + z * z2 * p;
+            return big ? 0.5235988f + r : r;
+        }
+
+        private static float AccurateAtan2(float y, float x)
+        {
+            float ax = MathF.Abs(x), ay = MathF.Abs(y);
+            float r = AtanUnit(MathF.Min(ax, ay) / MathF.Max(MathF.Max(ax, ay), 1e-30f));
+            if (ay > ax) r = 1.5707964f - r;
+            if (x < 0f) r = 3.1415927f - r;
+            return y < 0f ? -r : r;
+        }
+
+        private static float AccurateAtan(float t)
+        {
+            return AccurateAtan2(t, 1f);
         }
 
         private float LensAngle(float r)
@@ -63,7 +121,7 @@ namespace FisheyeFriendBench
 
         private float ProjectX(float lon, out float derivative)
         {
-            float s = MathF.Sin(lon), c = MathF.Cos(lon), u = s * s;
+            float s = AccurateSin(lon), c = AccurateCos(lon), u = s * s;
             float den = _m.Panini + c;
             float basis = (_m.Panini + 1f) * s / den;
             float dBasis = (_m.Panini + 1f) * (c * den + s * s) / (den * den);
@@ -81,8 +139,8 @@ namespace FisheyeFriendBench
 
         private float ProjectY(float lon, float lat, out float dLat)
         {
-            float sl = MathF.Sin(lon), cl = MathF.Cos(lon), u = sl * sl;
-            float sp = MathF.Sin(lat), cp = MathF.Cos(lat), v = sp * sp;
+            float sl = AccurateSin(lon), cl = AccurateCos(lon), u = sl * sl;
+            float sp = AccurateSin(lat), cp = AccurateCos(lat), v = sp * sp;
             float side = (_m.PaniniVertical + 1f) / (_m.PaniniVertical + cl);
             float tn = sp / cp, dTan = 1f / (cp * cp);
             float corr = 1f, dCorr = 0f, prev = 1f;
@@ -126,7 +184,7 @@ namespace FisheyeFriendBench
         public void MapPoint(float u, float v, out float s, out float t)
         {
             float x = u - 0.5f, y = (v - 0.5f) * _m.Aspect;
-            float lon = MathF.Atan(x / _m.K);
+            float lon = AccurateAtan(x / _m.K);
             for (int it = 0; it < 60; it++)
             {
                 float d;
@@ -137,7 +195,7 @@ namespace FisheyeFriendBench
                 lon = Math.Clamp(lon - step, -1.55f, 1.55f);
                 if (MathF.Abs(step) < 1e-7f) break;
             }
-            float lat = MathF.Atan(y / (_m.K * 1.2f));
+            float lat = AccurateAtan(y / (_m.K * 1.2f));
             for (int it2 = 0; it2 < 60; it2++)
             {
                 float d;
@@ -148,10 +206,10 @@ namespace FisheyeFriendBench
                 lat = Math.Clamp(lat - step, -1.5f, 1.5f);
                 if (MathF.Abs(step) < 1e-7f) break;
             }
-            float cp = MathF.Cos(lat);
-            float X = cp * MathF.Sin(lon), Y = MathF.Sin(lat), Z = cp * MathF.Cos(lon);
+            float cp = AccurateCos(lat);
+            float X = cp * AccurateSin(lon), Y = AccurateSin(lat), Z = cp * AccurateCos(lon);
             float sinTh = MathF.Sqrt(X * X + Y * Y);
-            float theta = MathF.Atan2(sinTh, Z);
+            float theta = AccurateAtan2(sinTh, Z);
             float sx, sy;
             if (theta < 1e-9f)
             {

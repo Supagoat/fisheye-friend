@@ -1,0 +1,88 @@
+Fisheye Friend GPU check, 2026-11-27 23:36:13
+Unity 6000.3.11f1, Mac OS X 26.6.2
+GPU: Apple M4 (Metal, 12124 MB); largest buffer 9093 MB; CPU: Apple M4 x10
+Shader messages: 0
+  default 3:2                      golden points: max 0.001000 px, rms 0.000449 px over 140 points (on a frame 8000 px wide; worst at u 0.917, v 0.750)   grid nodes vs CPU: max 0.00286 px
+  strength 50%                     golden points: max 0.001311 px, rms 0.000475 px over 140 points (on a frame 8000 px wide; worst at u 0.917, v 0.375)   grid nodes vs CPU: max 0.00286 px
+  strength 115%                    golden points: max 0.000948 px, rms 0.000391 px over 140 points (on a frame 8000 px wide; worst at u 0.861, v 0.598)   grid nodes vs CPU: max 0.00191 px
+  strength 80%, amounts 60%        golden points: max 0.000937 px, rms 0.000308 px over 140 points (on a frame 8000 px wide; worst at u 0.917, v 1.000)   grid nodes vs CPU: max 0.00191 px
+  no correction                    golden points: max 0.000246 px, rms 0.000119 px over 140 points (on a frame 8000 px wide; worst at u 0.152, v 0.068)   grid nodes vs CPU: max 0.00003 px
+  horizontal 150%, vertical 50%    golden points: max 0.001549 px, rms 0.000514 px over 140 points (on a frame 8000 px wide; worst at u 0.000, v 0.250)   grid nodes vs CPU: max 0.00286 px
+  horizontal 30%, vertical 120%    golden points: max 0.000986 px, rms 0.000389 px over 140 points (on a frame 8000 px wide; worst at u 0.250, v 1.000)   grid nodes vs CPU: max 0.00191 px
+  curve softening the edges        golden points: max 0.000777 px, rms 0.000315 px over 140 points (on a frame 8000 px wide; worst at u 0.333, v 1.000)   grid nodes vs CPU: max 0.00191 px
+  separate curves                  golden points: max 0.001088 px, rms 0.000359 px over 140 points (on a frame 8000 px wide; worst at u 1.000, v 0.500)   grid nodes vs CPU: max 0.00286 px
+  curve with a turn                golden points: max 0.001440 px, rms 0.000478 px over 140 points (on a frame 8000 px wide; worst at u 0.000, v 1.000)   grid nodes vs CPU: max 0.00286 px
+  4:3 frame                        golden points: max 0.001424 px, rms 0.000448 px over 140 points (on a frame 8000 px wide; worst at u 0.972, v 0.520)   grid nodes vs CPU: max 0.00286 px
+  16:9 frame                       golden points: max 0.000953 px, rms 0.000433 px over 140 points (on a frame 8000 px wide; worst at u 1.000, v 0.125)   grid nodes vs CPU: max 0.00286 px
+  square frame                     golden points: max 0.001123 px, rms 0.000410 px over 140 points (on a frame 8000 px wide; worst at u 0.972, v 0.520)   grid nodes vs CPU: max 0.00286 px
+  4:3, everything adjusted         golden points: max 0.000909 px, rms 0.000365 px over 140 points (on a frame 8000 px wide; worst at u 0.083, v 1.000)   grid nodes vs CPU: max 0.00220 px
+PASS  GPU model vs golden points: max 0.00155 px on an 8000 px frame (need < 0.01)
+PASS  GPU grid vs CPU grid: max 0.00286 px (need < 0.01)
+PASS  GPU and CPU grids agree on folding
+  rgb8-default
+      GPU vs CPU (same geometry):   358x239x3 8-bit: 99.9981% of samples identical, max difference 1 of 255, mean 0.000019 (by difference 0/1/2/3/4+: 256681/5/0/0/0)
+      GPU vs golden render:         358x239x3 8-bit: 99.9973% of samples identical, max difference 1 of 255, mean 0.000027 (by difference 0/1/2/3/4+: 256679/7/0/0/0)
+      all on the GPU vs CPU:        358x239x3 8-bit: 99.9891% of samples identical, max difference 1 of 255, mean 0.000109 (by difference 0/1/2/3/4+: 256658/28/0/0/0)
+PASS  rgb8-default: GPU matches the CPU (max 1, 99.998% identical)
+PASS  rgb8-default: GPU matches the golden render (max 1, 99.997% identical)
+PASS  rgb8-default: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  rgb8-adjusted-crop
+      GPU vs CPU (same geometry):   330x220x3 8-bit: 99.9986% of samples identical, max difference 1 of 255, mean 0.000014 (by difference 0/1/2/3/4+: 217797/3/0/0/0)
+      GPU vs golden render:         330x220x3 8-bit: 99.9982% of samples identical, max difference 1 of 255, mean 0.000018 (by difference 0/1/2/3/4+: 217796/4/0/0/0)
+      all on the GPU vs CPU:        330x220x3 8-bit: 99.9890% of samples identical, max difference 1 of 255, mean 0.000110 (by difference 0/1/2/3/4+: 217776/24/0/0/0)
+PASS  rgb8-adjusted-crop: GPU matches the CPU (max 1, 99.999% identical)
+PASS  rgb8-adjusted-crop: GPU matches the golden render (max 1, 99.998% identical)
+PASS  rgb8-adjusted-crop: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  rgb8-portrait
+      GPU vs CPU (same geometry):   252x378x3 8-bit: 99.9990% of samples identical, max difference 1 of 255, mean 0.000010 (by difference 0/1/2/3/4+: 285765/3/0/0/0)
+      GPU vs golden render:         252x378x3 8-bit: 99.9990% of samples identical, max difference 1 of 255, mean 0.000010 (by difference 0/1/2/3/4+: 285765/3/0/0/0)
+      all on the GPU vs CPU:        252x378x3 8-bit: 99.9930% of samples identical, max difference 1 of 255, mean 0.000070 (by difference 0/1/2/3/4+: 285748/20/0/0/0)
+PASS  rgb8-portrait: GPU matches the CPU (max 1, 99.999% identical)
+PASS  rgb8-portrait: GPU matches the golden render (max 1, 99.999% identical)
+PASS  rgb8-portrait: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  gray8-16x9-lanczos3-gamma
+      GPU vs CPU (same geometry):   320x180x1 8-bit: 99.9983% of samples identical, max difference 1 of 255, mean 0.000017 (by difference 0/1/2/3/4+: 57599/1/0/0/0)
+      GPU vs golden render:         320x180x1 8-bit: 99.9983% of samples identical, max difference 1 of 255, mean 0.000017 (by difference 0/1/2/3/4+: 57599/1/0/0/0)
+      all on the GPU vs CPU:        320x180x1 8-bit: 99.9861% of samples identical, max difference 1 of 255, mean 0.000139 (by difference 0/1/2/3/4+: 57592/8/0/0/0)
+PASS  gray8-16x9-lanczos3-gamma: GPU matches the CPU (max 1, 99.998% identical)
+PASS  gray8-16x9-lanczos3-gamma: GPU matches the golden render (max 1, 99.998% identical)
+PASS  gray8-16x9-lanczos3-gamma: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  rgba8-bicubic-linear-aa
+      GPU vs CPU (same geometry):   287x191x4 8-bit: 99.9991% of samples identical, max difference 1 of 255, mean 0.000009 (by difference 0/1/2/3/4+: 219266/2/0/0/0)
+      GPU vs golden render:         287x191x4 8-bit: 99.9986% of samples identical, max difference 1 of 255, mean 0.000014 (by difference 0/1/2/3/4+: 219265/3/0/0/0)
+      all on the GPU vs CPU:        287x191x4 8-bit: 99.9959% of samples identical, max difference 1 of 255, mean 0.000041 (by difference 0/1/2/3/4+: 219259/9/0/0/0)
+PASS  rgba8-bicubic-linear-aa: GPU matches the CPU (max 1, 99.999% identical)
+PASS  rgba8-bicubic-linear-aa: GPU matches the golden render (max 1, 99.999% identical)
+PASS  rgba8-bicubic-linear-aa: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  rgb16-strong
+      GPU vs CPU (same geometry):   399x266x3 16-bit: 99.5823% of samples identical, max difference 1 of 65535, mean 0.004177 (by difference 0/1/2/3/4+: 317072/1330/0/0/0)
+      GPU vs golden render:         399x266x3 16-bit: 99.5964% of samples identical, max difference 1 of 65535, mean 0.004036 (by difference 0/1/2/3/4+: 317117/1285/0/0/0)
+      all on the GPU vs CPU:        399x266x3 16-bit: 97.4787% of samples identical, max difference 3 of 65535, mean 0.025603 (by difference 0/1/2/3/4+: 310374/7911/110/7/0)
+PASS  rgb16-strong: GPU matches the CPU (max 1, 99.582% identical)
+PASS  rgb16-strong: GPU matches the golden render (max 1, 99.596% identical)
+PASS  rgb16-strong: all on the GPU (its own geometry too) matches the CPU (max 3, need <= 8)
+  rgba16-crop-sigmoidal
+      GPU vs CPU (same geometry):   222x148x4 16-bit: 99.3951% of samples identical, max difference 1 of 65535, mean 0.006049 (by difference 0/1/2/3/4+: 130629/795/0/0/0)
+      GPU vs golden render:         222x148x4 16-bit: 99.4194% of samples identical, max difference 1 of 65535, mean 0.005806 (by difference 0/1/2/3/4+: 130661/763/0/0/0)
+      all on the GPU vs CPU:        222x148x4 16-bit: 96.8210% of samples identical, max difference 3 of 65535, mean 0.032642 (by difference 0/1/2/3/4+: 127246/4068/108/2/0)
+PASS  rgba16-crop-sigmoidal: GPU matches the CPU (max 1, 99.395% identical)
+PASS  rgba16-crop-sigmoidal: GPU matches the golden render (max 1, 99.419% identical)
+PASS  rgba16-crop-sigmoidal: all on the GPU (its own geometry too) matches the CPU (max 3, need <= 8)
+  rgb8-noise
+      GPU vs CPU (same geometry):   179x119x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 63903/0/0/0/0)
+      GPU vs golden render:         179x119x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 63903/0/0/0/0)
+      all on the GPU vs CPU:        179x119x3 8-bit: 99.9030% of samples identical, max difference 1 of 255, mean 0.000970 (by difference 0/1/2/3/4+: 63841/62/0/0/0)
+PASS  rgb8-noise: GPU matches the CPU (max 0, 100.000% identical)
+PASS  rgb8-noise: GPU matches the golden render (max 0, 100.000% identical)
+PASS  rgb8-noise: all on the GPU (its own geometry too) matches the CPU (max 1, need <= 1)
+  rgb8-none
+      GPU vs CPU (same geometry):   300x200x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 180000/0/0/0/0)
+      GPU vs golden render:         300x200x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 180000/0/0/0/0)
+      all on the GPU vs CPU:        300x200x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 180000/0/0/0/0)
+PASS  rgb8-none: GPU matches the CPU (max 0, 100.000% identical)
+PASS  rgb8-none: GPU matches the golden render (max 0, 100.000% identical)
+PASS  rgb8-none: all on the GPU (its own geometry too) matches the CPU (max 0, need <= 1)
+PASS  strips of 7 rows equal one dispatch: 330x220x3 8-bit: 100.0000% of samples identical, max difference 0 of 255, mean 0.000000 (by difference 0/1/2/3/4+: 217800/0/0/0/0)
+  24 MP (6000 x 4000) RGB, defaults: CPU 5.07 s, GPU 0.37 s (13.8x), output 7164 x 4776
+PASS  24 MP photo: GPU matches the CPU: 7164x4776x3 8-bit: 99.9986% of samples identical, max difference 1 of 255, mean 0.000014 (by difference 0/1/2/3/4+: 102644385/1407/0/0/0)
+ALL PASSED

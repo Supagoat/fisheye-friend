@@ -140,6 +140,9 @@ namespace FisheyeFriend.EditorTools
                     rc.Id + ": GPU matches the CPU (max " + d.Max + ", " + (d.IdenticalFraction * 100).ToString("0.000") + "% identical)");
                 Check(dg.SameLayout && dg.Max <= (exact ? 0 : 1) && dg.IdenticalFraction >= (exact ? 1 : need),
                     rc.Id + ": GPU matches the golden render (max " + dg.Max + ", " + (dg.IdenticalFraction * 100).ToString("0.000") + "% identical)");
+                int allowed = rc.Depth == 8 ? 1 : 8;                 // as ConformanceTests.Gpu_GeometryAndRenderMatchCpu
+                Check(df.SameLayout && df.Max <= allowed,
+                    rc.Id + ": all on the GPU (its own geometry too) matches the CPU (max " + df.Max + ", need <= " + allowed + ")");
             }
 
             // strips join seamlessly

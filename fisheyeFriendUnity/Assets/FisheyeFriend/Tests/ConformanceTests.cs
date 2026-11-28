@@ -113,9 +113,11 @@ namespace FisheyeFriend.Tests
             var d = Conformance.Compare(r, GoldenRender(rc));
             Report(rc.Description + "\n" + d);
             Assert.IsTrue(d.SameLayout, d.ToString());
-            // The golden renders were made on another computer: its maths library may round the odd value differently.
+            // The golden renders were made on another computer (.NET on Linux x64), whose float arithmetic may round the odd
+            // value differently: about 1 sample in 100,000 at 8 bits, and some 257 times as many at 16 bits, where a level is
+            // that much finer (0.14-0.20% on an Apple M4 in Unity). Never by more than 1 level.
             Assert.LessOrEqual(d.Max, 1, d.ToString());
-            Assert.GreaterOrEqual(d.IdenticalFraction, 0.9999, d.ToString());
+            Assert.GreaterOrEqual(d.IdenticalFraction, rc.Depth == 8 ? 0.9999 : 0.99, d.ToString());
         }
 
         [Test]
