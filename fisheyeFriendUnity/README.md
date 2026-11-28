@@ -1,7 +1,8 @@
 # Fisheye Friend
 
 A Unity (6.3) desktop app that defishes photos taken with a fisheye lens: open a photo, inspect it
-pixel-perfectly, defish it, compare it with the original, and save it as a maximum-quality JPEG or PNG. A batch
+pixel-perfectly, defish it, compare it with the original, and save it as a maximum-quality JPEG, a PNG or a TIFF
+(8 or 16 bits). A batch
 mode does the same for every photo in a folder.
 
 The defish is a model of the Hemi projection: a lens and a projection fitted to Fisheye Friend's 596 hand-measured
@@ -45,17 +46,37 @@ full refresh rate). Jobs run on worker threads and don't wait on frames, so they
 | Toggle original / defished | **Original / Defished** buttons, Space or Tab. The zoom is kept and the view follows the projection, so the same part of the scene stays under the view |
 | Zoom | Mouse wheel (at the cursor), **+ / −**, **Fit**, **1:1**, keys `+` `-` `1` `F` |
 | Pan | Drag, arrow keys or W A S D (Shift = faster) |
-| Save | Choose **JPG** or **PNG**, then **Save As…** (Ctrl/Cmd+S). Defishes first if the settings changed |
+| Save | Choose **JPG**, **PNG** or **TIFF**, then **Save As…** (Ctrl/Cmd+S). Defishes first if the settings changed |
 
 Viewing is pixel-perfect: magnification is a whole number (point-sampled), and zooming out uses exact 1/N
 reductions averaged in linear light on the CPU. The status bar shows the pixel under the cursor and its values.
 
 ## Batch mode
 
-Pick an input and an output folder. Every `.jpg/.jpeg/.png` is defished with the current settings and written
-**in its own format**: JPEG in gives maximum-quality JPEG out (Q100, 4:4:4), PNG in gives PNG out (16-bit stays
-16-bit). Options: include subfolders (mirrors the structure), overwrite existing, file-name suffix (default
-`_defished`). The originals can never be overwritten. Each file's row shows its result size and time.
+Pick an input and an output folder. Every `.jpg/.jpeg/.png/.tif/.tiff` is defished with the current settings and
+written **in its own format**: JPEG in gives maximum-quality JPEG out (Q100, 4:4:4), PNG in gives PNG out and TIFF in
+gives TIFF out (16-bit stays 16-bit). Options: include subfolders (mirrors the structure), overwrite existing,
+file-name suffix (default `_defished`). The originals can never be overwritten. Each file's row shows its result
+size and time.
+
+## TIFF files
+
+TIFFs open like JPEGs and PNGs, **TIFF** sits next to JPG and PNG for Save As, and a batch writes the TIFFs it finds
+back as TIFFs.
+
+* **Read:** 8- and 16-bit grey, grey + alpha, RGB, RGBA and 8-bit palette images; uncompressed, LZW, ZIP (Deflate)
+  or PackBits, with or without the predictor; in strips or tiles, interleaved or planar, in either byte order. A file
+  with several pages, or a thumbnail first, gives its first full-size image. Pre-multiplied alpha is turned into
+  straight alpha. Not read (the app says so): JPEG-compressed, CMYK, Lab and YCbCr TIFFs, floating-point and 1-, 2-,
+  4- or 32-bit samples, and BigTIFF (over 4 GB).
+* **Written:** lossless, ZIP-compressed with the predictor (about the size of a PNG), at the image's bit depth
+  (16-bit stays 16-bit), with straight alpha. Up to 2 GB per file.
+* **Metadata:** the ICC profile and the camera's tags (make, model, date, artist, copyright, resolution, the EXIF
+  and GPS directories, IPTC) are carried to a TIFF, PNG or JPEG output, and a JPEG's or PNG's EXIF becomes a TIFF's
+  tags. The orientation tag is applied on opening, as for JPEGs. XMP isn't carried (nor is it for JPEGs). A JPEG
+  holds at most 64 KB of EXIF, so an IPTC record that would make it larger is left out.
+
+TIFFs are decoded by the app's own reader on worker threads, like PNGs, so the GPU's texture size doesn't limit them.
 
 ## Settings (side panel)
 
@@ -70,8 +91,9 @@ Pick an input and an output folder. Every `.jpg/.jpeg/.png` is defished with the
     photo's positions on that axis, 100% is the measured defish, more goes further. *Link horizontal and
     vertical* (on by default) moves both together, and the two curves below.
   * *Across the frame*: a curve for each axis with four points (the centre, a third and two thirds of the way
-    out, the corners), 0-200% of the amounts above. Drag a point (Alt/Option: exact values, no snapping to 100%),
-    double-click it for 100%. The dashed lines mark where the frame's top and side edges are. Unlinked, the
+    out, the corners), 0-200% of the amounts above. Drag a point, double-click it for 100%. Near 100% a point
+    snaps onto 100%; turn off *Snap to 100%* under the chart (or hold Alt/Option while dragging) for fine
+    adjustments there. The dashed lines mark where the frame's top and side edges are. Unlinked, the
     buttons choose which curve to edit; the other is drawn dimmed. *Flatten curves* sets every point to 100%.
   * *Reset defish* restores the defaults. Settings that would fold the picture over itself (only possible with
     steep curves at high amounts) are flagged and can't be rendered.
@@ -95,7 +117,8 @@ says, defished, turned back), so the projection lines up with the lens. The mode
 so photos of any shape (4:3, 16:9, crops) are defished correctly; a geometry is made for each frame shape (about
 half a second) and the last few are kept. (With the old point-pair file, photos that are not 3:2 are stretched
 to its frame, and the panel says so.) EXIF data and ICC profiles are carried to the
-output (and a PNG's text chunks to a PNG); the orientation tag is reset as the pixels are upright, and the
+output (a TIFF's camera tags too, and a PNG's text chunks to a PNG); the orientation tag is reset as the pixels
+are upright, and the
 EXIF pixel dimensions are updated.
 
 `Assets/StreamingAssets/fisheye-friend-config.json` holds the defaults (including `defishStrength`,
@@ -308,6 +331,16 @@ suite without Unity: `conformance Tools/TestData`
 (the CPU; `write` remakes the golden renders) and `gpu-emulate Tools/TestData` (the shader, emulated in 32-bit
 floats line for line by `Tools/Bench/GpuEmulator.cs`).
 
+**TIFF.** `Tools/TestData/tiff` holds 46 TIFFs covering every layout the app reads (written by Pillow/libtiff and by
+`make_tests.py`), the picture each must give, 10 files the writer must reproduce byte for byte, and 7 it must refuse.
+`tiffref.py` there is a line-for-line Python copy of `TiffCodec.cs`, checked against all of them (`run_tests.py`), and
+Pillow, tifffile and ImageMagick read what it writes the same way. The EditMode test `TiffTests` runs
+`TiffConformance` on the folder: reading (pixels, orientation, ICC, EXIF), writing (uncompressed byte for byte; ZIP
+reads back to the same file), round trips in every channel count and depth, conversions to and from PNG and JPEG
+with the metadata, the files to refuse, and 360 damaged files (each must fail with a message). It writes
+`tiff-report.txt` and the TIFFs it made (`written/`) to the folder; `check_written.py` reads those with the other
+readers.
+
 ---
 
 ## Project layout
@@ -315,8 +348,9 @@ floats line for line by `Tools/Bench/GpuEmulator.cs`).
 ```
 Assets/FisheyeFriend/Core      the library: the defish model and its adjustment (DefishModel), the point pairs
                                (HemiMapping, ThinPlateSpline), DefishGeometry, Defisher, DefishPreview, the warp
-                               resampler, codecs (JPEG/PNG with metadata), batch planning, the GPU's preparation
-                               (GpuPlan) and the conformance suite (Testing/Conformance)
+                               resampler, codecs (JPEG/PNG/TIFF with metadata), batch planning, the GPU's
+                               preparation (GpuPlan) and the conformance suites (Testing/Conformance,
+                               Testing/TiffConformance)
 Assets/FisheyeFriend/Gpu       the compute shader (Resources/FisheyeFriendDefish.compute) and GpuDefisher
 Assets/FisheyeFriend/App       the app: FisheyeFriendApp (shell), InteractiveMode, BatchMode, Projection, DefishEngine,
                                SettingsPanel (with the curve editor), LivePreview, viewer, styles, native file
@@ -327,7 +361,7 @@ Assets/StreamingAssets         fisheye-friend-config.json, defish-hemi-model.jso
                                (the original point pairs)
 Tools/Bench                    command-line bench: self-tests, the conformance suite, the GPU emulator, the quality
                                experiment, timing
-Tools/TestData                 golden points (golden.py) and golden renders
+Tools/TestData                 golden points (golden.py) and golden renders; tiff/, the TIFF test files
 Legacy (Unity 2021)            the previous project, unchanged
 ```
 

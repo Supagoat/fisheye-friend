@@ -39,8 +39,8 @@ namespace FisheyeFriend.App
         {
             _app = app;
             _viewer.SetMaxZoom(app.Config.maxZoom);
-            _saveFormat = app.Config.defaultSaveFormat == "png" ? FileDialogs.SaveFormat.Png : FileDialogs.SaveFormat.Jpeg;
-            _saveFormat = Prefs.GetString("SaveFormat", _saveFormat.ToString()) == "Png" ? FileDialogs.SaveFormat.Png : FileDialogs.SaveFormat.Jpeg;
+            _saveFormat = ParseSaveFormat(app.Config.defaultSaveFormat, FileDialogs.SaveFormat.Jpeg);
+            _saveFormat = ParseSaveFormat(Prefs.GetString("SaveFormat", _saveFormat.ToString()), _saveFormat);
             _defishOnOpen = Prefs.GetBool("DefishOnOpen", app.Config.defishOnOpen);
         }
 
@@ -75,7 +75,7 @@ namespace FisheyeFriend.App
         {
             var style = new GUIStyle(ui.Label) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
             style.normal.textColor = UiStyles.Muted;
-            GUI.Label(view, "Open a JPEG or PNG shot with the fisheye lens\n(Open…, or type a path above and press Enter)", style);
+            GUI.Label(view, "Open a JPEG, PNG or TIFF shot with the fisheye lens\n(Open…, or type a path above and press Enter)", style);
         }
 
         private void DrawToolbar(Rect r, UiStyles ui)
@@ -179,6 +179,8 @@ namespace FisheyeFriend.App
                 SetSaveFormat(FileDialogs.SaveFormat.Jpeg);
             if (GUILayout.Button(new GUIContent("PNG", "Lossless PNG; 16-bit sources stay 16-bit"), _saveFormat == FileDialogs.SaveFormat.Png ? ui.ButtonSelected : ui.Button))
                 SetSaveFormat(FileDialogs.SaveFormat.Png);
+            if (GUILayout.Button(new GUIContent("TIFF", "Lossless TIFF (ZIP compression); 16-bit sources stay 16-bit"), _saveFormat == FileDialogs.SaveFormat.Tiff ? ui.ButtonSelected : ui.Button))
+                SetSaveFormat(FileDialogs.SaveFormat.Tiff);
             GUILayout.EndHorizontal();
             if (GUILayout.Button(new GUIContent("Save As…", "Save the defished photo (Ctrl/Cmd+S). Defishes first if needed."), ui.Button))
                 _app.Defer(SaveAs);
@@ -192,6 +194,29 @@ namespace FisheyeFriend.App
         {
             _saveFormat = f;
             Prefs.SetString("SaveFormat", f.ToString());
+        }
+
+        /// <summary>A save format from the config ("jpg", "png", "tif") or the prefs ("Jpeg", "Png", "Tiff").</summary>
+        private static FileDialogs.SaveFormat ParseSaveFormat(string s, FileDialogs.SaveFormat fallback)
+        {
+            switch ((s ?? "").Trim().TrimStart('.').ToLowerInvariant())
+            {
+                case "jpg":
+                case "jpeg":
+                    return FileDialogs.SaveFormat.Jpeg;
+                case "png":
+                    return FileDialogs.SaveFormat.Png;
+                case "tif":
+                case "tiff":
+                    return FileDialogs.SaveFormat.Tiff;
+                default:
+                    return fallback;
+            }
+        }
+
+        private static ImageFileFormat FileFormat(FileDialogs.SaveFormat f)
+        {
+            return f == FileDialogs.SaveFormat.Png ? ImageFileFormat.Png : f == FileDialogs.SaveFormat.Tiff ? ImageFileFormat.Tiff : ImageFileFormat.Jpeg;
         }
 
         private void SetShowResult(bool show)
@@ -442,7 +467,7 @@ namespace FisheyeFriend.App
                 if (!ResultIsCurrent) return;
             }
             string dir = Prefs.GetString("SaveDir", Path.GetDirectoryName(_path));
-            string ext = _saveFormat == FileDialogs.SaveFormat.Png ? ".png" : ".jpg";
+            string ext = ImageIO.DefaultExtension(FileFormat(_saveFormat));
             string suffix = string.IsNullOrEmpty(_app.Config.batchFileSuffix) ? "_defished" : _app.Config.batchFileSuffix;
             string name = Path.GetFileNameWithoutExtension(_path) + suffix + ext;
             string target = await FileDialogs.SaveImageAsync("Save defished photo", dir, name, _saveFormat);
@@ -452,7 +477,7 @@ namespace FisheyeFriend.App
             var fmt = ImageIO.FormatFromExtension(target);
             if (fmt == ImageFileFormat.Unknown)
             {
-                fmt = _saveFormat == FileDialogs.SaveFormat.Png ? ImageFileFormat.Png : ImageFileFormat.Jpeg;
+                fmt = FileFormat(_saveFormat);
                 target += ImageIO.DefaultExtension(fmt);
             }
             if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(_path), StringComparison.OrdinalIgnoreCase))
@@ -474,7 +499,7 @@ namespace FisheyeFriend.App
                 });
                 Prefs.SetString("SaveDir", Path.GetDirectoryName(target));
                 _lastSaved = Path.GetFileName(target);
-                _app.ShowInfo("Saved " + target + (fmt == ImageFileFormat.Jpeg ? " (JPEG Q100, 4:4:4)" : " (PNG)"));
+                _app.ShowInfo("Saved " + target + (fmt == ImageFileFormat.Jpeg ? " (JPEG Q100, 4:4:4)" : fmt == ImageFileFormat.Tiff ? " (TIFF, " + img.BitDepth + "-bit, ZIP)" : " (PNG)"));
             }
             catch (Exception e)
             {

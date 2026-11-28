@@ -17,7 +17,7 @@ namespace FisheyeFriend.App
         public static readonly string[] Keys =
         {
             "OutputSize", "Edges", "Kernel", "Radius", "Light", "Antialias", "Aperture", "DefishOnOpen",
-            "Strength", "AmountX", "AmountY", "ShapeX", "ShapeY", "DefishLinked", "UseGpu",
+            "Strength", "AmountX", "AmountY", "ShapeX", "ShapeY", "DefishLinked", "CurveSnap", "UseGpu",
             "SaveFormat", "OpenDir", "SaveDir", "Mode", "ShowTooltips", "BatchIn", "BatchOut", "BatchSubfolders", "BatchOverwrite", "BatchSuffix", "SettingsVersion",
         };
 

@@ -16,8 +16,9 @@ using UnityEngine;
 namespace FisheyeFriend.App
 {
     /// <summary>
-    /// Defishes every JPEG/PNG in a folder with the current settings. Each output keeps its input's format:
-    /// JPEG in -> maximum-quality JPEG out, PNG in -> PNG out (bit depth preserved); EXIF and ICC profiles are kept.
+    /// Defishes every JPEG/PNG/TIFF in a folder with the current settings. Each output keeps its input's format:
+    /// JPEG in -> maximum-quality JPEG out, PNG in -> PNG out, TIFF in -> TIFF out (bit depth preserved); EXIF and ICC
+    /// profiles are kept.
     /// </summary>
     internal sealed class BatchMode : IDisposable
     {
@@ -57,7 +58,7 @@ namespace FisheyeFriend.App
             GUI.enabled = !_running;
 
             GUILayout.Label("BATCH DEFISH", ui.Title);
-            GUILayout.Label("Every .jpg/.jpeg/.png in the input folder is defished with the settings on the right " +
+            GUILayout.Label("Every .jpg/.jpeg/.png/.tif/.tiff in the input folder is defished with the settings on the right " +
                             "and written to the output folder in its original format (JPEG at maximum quality).", ui.MutedSmall);
             GUILayout.Label("Projection: " + _app.Projection.Describe() + "  ·  " + InteractiveMode.Describe(_app.Settings), _app.Projection.Failed ? ui.Error : ui.Label);
 

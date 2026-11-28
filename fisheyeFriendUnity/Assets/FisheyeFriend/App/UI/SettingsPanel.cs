@@ -56,6 +56,7 @@ namespace FisheyeFriend.App.UI
         private readonly DefishEngine _engine;
         private bool _advancedOpen;
         private bool _linked;
+        private bool _curveSnap;                // curve points dragged near 100% jump onto it
         private bool _editY;                    // unlinked: which curve the graph edits
 
         // state taken in Tick (from Update), so the controls drawn stay the same within a GUI event
@@ -90,6 +91,7 @@ namespace FisheyeFriend.App.UI
             _defer = defer;
             _onChanged = onChanged;
             _linked = Prefs.GetBool("DefishLinked", true);
+            _curveSnap = Prefs.GetBool("CurveSnap", true);
         }
 
         public static string FilterName(DefishSettings s)
@@ -383,8 +385,9 @@ namespace FisheyeFriend.App.UI
             // ---- across the frame
             const string curveTip =
                 "How much of the correction to apply at each distance from the centre, as a share of the amounts above: the centre, a third " +
-                "and two thirds of the way out, and the corners. Drag a point up or down (Alt/Option for exact values, without snapping to " +
-                "100%); double-click a point for 100%. Lowering the outer points keeps more of the fisheye look towards the edges.";
+                "and two thirds of the way out, and the corners. Drag a point up or down; near 100% it snaps onto 100% unless \"Snap to 100%\" " +
+                "below is off or you hold Alt/Option. Double-click a point for 100%. Lowering the outer points keeps more of the fisheye " +
+                "look towards the edges.";
             GUILayout.BeginHorizontal();
             GUILayout.Label(new GUIContent("Across the frame", curveTip), ui.Label);
             GUILayout.FlexibleSpace();
@@ -398,6 +401,14 @@ namespace FisheyeFriend.App.UI
             var edit = linked || !editY ? a.ShapeX : a.ShapeY;
             GUILayout.Label((linked ? "Both" : editY ? "Vertical" : "Horizontal") + ":  " + Pct(edit[0]) + "  ·  " + Pct(edit[1]) + "  ·  " +
                             Pct(edit[2]) + "  ·  " + Pct(edit[3]), ui.MutedSmall);
+            bool snap = ui.Toggle(_curveSnap, new GUIContent("Snap to 100%",
+                "Points dragged close to the 100% line jump onto it. Turn this off to make fine adjustments near 100% " +
+                "(holding Alt/Option while dragging also skips the snap)."));
+            if (snap != _curveSnap)
+            {
+                _curveSnap = snap;
+                Prefs.SetBool("CurveSnap", snap);
+            }
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(new GUIContent("Flatten curves", "Set every point of both curves to 100%: the amounts above apply evenly across the frame"), ui.Button) &&
@@ -471,14 +482,14 @@ namespace FisheyeFriend.App.UI
                         _dragOffset = onPoint ? hy - e.mousePosition.y : 0;
                         GUIUtility.hotControl = id;
                         if (onPoint && e.clickCount == 2) changed |= SetPoint(a, linked, editY, i, 1);
-                        else if (!onPoint) changed |= SetPoint(a, linked, editY, i, ValueAt(ui, plot, e.mousePosition.y, e.alt));
+                        else if (!onPoint) changed |= SetPoint(a, linked, editY, i, ValueAt(ui, plot, e.mousePosition.y, e.alt || !_curveSnap));
                         e.Use();
                     }
                     break;
                 case EventType.MouseDrag:
                     if (GUIUtility.hotControl == id && _dragIndex >= 0)
                     {
-                        changed |= SetPoint(a, linked, editY, _dragIndex, ValueAt(ui, plot, e.mousePosition.y + _dragOffset, e.alt));
+                        changed |= SetPoint(a, linked, editY, _dragIndex, ValueAt(ui, plot, e.mousePosition.y + _dragOffset, e.alt || !_curveSnap));
                         e.Use();
                     }
                     break;
