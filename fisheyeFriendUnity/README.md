@@ -2,7 +2,7 @@
 
 A Unity (6.3) desktop app that defishes photos taken with a fisheye lens: open a photo, inspect it
 pixel-perfectly, defish it, compare it with the original, and save it as a maximum-quality JPEG, a PNG or a TIFF
-(8 or 16 bits). A batch
+(8 or 16 bits), or as a DNG when it came from a camera's raw file (the Sony A7R II's so far). A batch
 mode does the same for every photo in a folder.
 
 The defish is a model of the Hemi projection: a lens and a projection fitted to Fisheye Friend's 596 hand-measured
@@ -43,19 +43,29 @@ full refresh rate). Jobs run on worker threads and don't wait on frames, so they
 | Open | **Open…**, or type/paste a path in the toolbar and press Enter, or Ctrl/Cmd+O |
 | Previous / next photo in the folder | **<** **>** in the toolbar, `[` `]` or Page Up / Page Down |
 | Defish | **Defish** (Ctrl/Cmd+Enter): full resolution, on all cores, cancellable. With **Defish when opened** on (the default) every photo is defished as it opens |
-| Toggle original / defished | **Original / Defished** buttons, Space or Tab. The zoom is kept and the view follows the projection, so the same part of the scene stays under the view |
+| Toggle original / defished | **Original / Defished** buttons, Space or Tab. The zoom is kept and the view follows the projection, so the same part of the scene stays under the view. With the GPU, *Defished* shows the live preview until **Defish** makes the result |
 | Zoom | Mouse wheel (at the cursor), **+ / −**, **Fit**, **1:1**, keys `+` `-` `1` `F` |
 | Pan | Drag, arrow keys or W A S D (Shift = faster) |
-| Save | Choose **JPG**, **PNG** or **TIFF**, then **Save As…** (Ctrl/Cmd+S). Defishes first if the settings changed |
+| Save | Choose **JPG**, **PNG** or **TIFF** (or **DNG** for a raw photo), then **Save As…** (Ctrl/Cmd+S). Defishes first if the settings changed |
 
 Viewing is pixel-perfect: magnification is a whole number (point-sampled), and zooming out uses exact 1/N
 reductions averaged in linear light on the CPU. The status bar shows the pixel under the cursor and its values.
 
+**Live preview.** With **Use the GPU** on (the default) and a graphics card that can do it, the main window is the
+preview: changing a setting turns the view to *Defished*, which then shows the photo through the current settings as
+you change them, at the view's zoom and wherever you pan, until **Defish** makes the full-quality result (the status
+bar says "live preview" meanwhile). The panel's small preview is left out. The live picture is drawn on the GPU from
+the full photo, only for the part in view, through the same geometry the result uses (the coarse one while a slider
+moves, the full one once it settles). Magnified, each result pixel is shown as a block, as a result is; zoomed out, it
+is averaged in linear light. It is close to the result but not the same pixels: it samples bicubically, where the
+result uses the panel's filter, light space and aperture correction. Without a suitable GPU, with *Use the GPU* off,
+or if the live preview fails (the status line or the Console says why), the panel shows its small preview again.
+
 ## Batch mode
 
-Pick an input and an output folder. Every `.jpg/.jpeg/.png/.tif/.tiff` is defished with the current settings and
+Pick an input and an output folder. Every `.jpg/.jpeg/.png/.tif/.tiff/.arw/.dng` is defished with the current settings and
 written **in its own format**: JPEG in gives maximum-quality JPEG out (Q100, 4:4:4), PNG in gives PNG out and TIFF in
-gives TIFF out (16-bit stays 16-bit). Options: include subfolders (mirrors the structure), overwrite existing,
+gives TIFF out (16-bit stays 16-bit); a raw photo (ARW or DNG) gives a DNG. Options: include subfolders (mirrors the structure), overwrite existing,
 file-name suffix (default `_defished`). The originals can never be overwritten. Each file's row shows its result
 size and time.
 
@@ -78,11 +88,52 @@ back as TIFFs.
 
 TIFFs are decoded by the app's own reader on worker threads, like PNGs, so the GPU's texture size doesn't limit them.
 
+## Camera raw files
+
+Raw photos from the Sony A7R II open like any other photo, and are saved as DNG, the raw format photo editors read.
+
+* **Read:** Sony ARW from the A7R II (ILCE-7RM2), uncompressed and compressed (Sony's lossy coding), and linear DNGs
+  (what the app writes, and what Adobe DNG Converter writes with "Linear (demosaiced)"). Other cameras' ARWs and mosaic
+  DNGs (from a camera, or Adobe DNG Converter's default) are refused with a message. Each further camera is a row in
+  `CameraTable` (`Core/Raw/RawDevelop.cs`): its raw size, visible area and framing, white level and colour matrix.
+* **Developed** as raw converters do: the sensor values less the black level, over the white level, multiplied by
+  the as-shot white balance (both from the camera's encrypted SR2 block) and clipped, so blown highlights stay white
+  rather than turning pink; demosaiced; the white balance divided out again; and cropped to the camera's framing
+  (7952 x 5304). The picture keeps the camera's own colours in linear light, held in 16 bits with the sRGB curve, so
+  the defish treats it like any 16-bit photo.
+* **Demosaicing** is Menon, Andriani and Calvagno's directional method (2007) with its refining step, chosen by
+  measurement (`bench_demosaic.py`): DSC01424 binned 4 x 4 gives a picture with full colour at every pixel; it is
+  mosaiced again, demosaiced by each method, and compared (PSNR, dB, whole picture / its 12 most detailed tiles):
+
+  | Method | DSC01424 |
+  |---|---|
+  | **Menon + refining (used)** | **46.7** / 39.2 |
+  | DHT (LibRaw) | 46.1 / 39.0 |
+  | AAHD (LibRaw) | 45.3 / **39.9** |
+  | AHD (LibRaw, dcraw's default) | 44.0 / 36.6 |
+
+  On the compressed DSC01425 Menon and DHT are level overall (50.1 and 50.2), DHT ahead on the detailed tiles (49.3 to
+  48.5).
+* **Shown and saved:** the viewer, JPEG, PNG and TIFF get the picture rendered to sRGB (the white balance and the
+  camera's colour matrix applied, as dcraw and LibRaw do). **DNG**, offered and chosen by default for a raw photo,
+  writes a linear DNG: the camera's colours in linear light, 16 bits, lossless JPEG in 256 x 256 tiles, with the colour
+  matrix, the as-shot white balance and the camera's EXIF, so Lightroom, Capture One, darktable or RawTherapee open it
+  as a raw photo (white balance, exposure and colour stay adjustable); LibRaw renders it exactly as the app does. The
+  format chosen for raw photos is remembered apart from the one for other photos. ARW itself isn't written: Sony's
+  format is undocumented, and a corrected picture is no longer a sensor mosaic.
+* **Batch:** `.arw` and `.dng` files are included, and written as DNGs.
+* **Not yet:** other cameras, mosaic DNGs, recovering clipped highlights, and the lens corrections (distortion,
+  vignetting, colour fringes) the camera records in the ARW, which aren't applied or carried. The status bar shows the
+  picture's stored values (the camera's colours), not the displayed sRGB ones.
+
+The tests are described under [Testing](#testing).
+
 ## Settings (side panel)
 
-* **Preview.** With a photo open, the top of the panel shows the whole defished frame, redrawn as you change the
-  settings below (a reduced copy of the photo through a coarse version of the projection; tens of milliseconds).
-  **Defish** renders it at full size.
+* **Preview.** With the GPU, the main window previews the settings live (see *Live preview* above) and the panel
+  says so. Without it, the top of the panel shows the whole defished frame, redrawn as you change the settings below
+  (a reduced copy of the photo through a coarse version of the projection; tens of milliseconds). **Defish** renders
+  it at full size.
 * **Defish.**
   * *Lens strength* (50-115%, with the lens' diagonal field of view): how strongly the fisheye bends. 100% is the
     lens the defish was measured on (177° across the diagonal of a 3:2 frame). If vertical lines near the sides
@@ -297,6 +348,18 @@ points, but a geometry built from it differs from the CPU's by up to 0.003 px, w
 few units (measured in float32 by `Tools/Bench/gpu_model_f32.py`). So the app builds the geometry on the CPU (a
 fraction of a second, once per adjustment) and uses the GPU where the time goes. The tests check both kernels.
 
+### The live preview
+
+The main window's live preview (`Gpu/Resources/FisheyeFriendLive.compute`, driven by `Gpu/GpuLiveView.cs`) is a
+separate, lighter shader. The open photo goes to the GPU once, as a texture with mip levels each averaged from the one
+before in linear light (a photo larger than the card's largest texture is first reduced by a whole factor). Each time
+the view or the settings change, one pass computes only the window pixels in view: each is taken to the result point it
+shows, then through `LiveViewPlan` (Core/Defish: the turn into the lens frame, the canvas, the turn back, worked out
+on the CPU in doubles) and the geometry's node grid, uploaded as it is and interpolated with the same Catmull-Rom
+weights as on the CPU, to the photo. The photo is sampled there bicubically (Catmull-Rom) where a window pixel covers
+at most one photo pixel, from the mip levels (trilinear, anisotropic) where it covers two or more, and with a blend of
+the two between. The picture is kept until the view or the settings change, so an idle window costs nothing.
+
 ---
 
 ## Testing
@@ -327,6 +390,12 @@ fraction of a second, once per adjustment) and uses the GPU where the time goes.
 | `Gpu_StripsJoinSeamlessly` | strips of 7 rows | one dispatch, exactly |
 | `Gpu_GeometryAndRenderMatchCpu` | everything on the GPU | within 1 level (8-bit), 8 of 65535 (16-bit) |
 
+`Assets/FisheyeFriend/Tests/LiveViewTests.cs` checks the live preview: `Plan_MapsLikeTheDefish` holds `LiveViewPlan`'s
+chain to `Defisher.ResultToPhoto` (within 1e-6 px, for 5 frame shapes, both edge and size choices) and its picture
+size to the result's; `Gpu_LivePictureMatchesCpu` renders a test photo (upright and with orientation 6) magnified 3x
+against a CPU bicubic through the same geometry (at most 4 levels apart, at most 1% of samples more than 1 apart) and
+reduced 4x against a linear-light average of the same footprint (mean difference at most 8 levels, bias at most 2).
+
 Each test prints what it measured. **Fisheye Friend > Check GPU Against CPU** runs the GPU checks in one go, times a
 24 MP photo on the CPU and the GPU, and writes everything to `Tools/TestData/gpu-report.txt`. The bench runs the same
 suite without Unity: `conformance Tools/TestData`
@@ -345,17 +414,34 @@ with the metadata, the files to refuse, and 360 damaged files (each must fail wi
 `tiff-report.txt` and the TIFFs it made (`written/`) to the folder; `check_written.py` reads those with the other
 readers.
 
+**Camera raw.** `Tools/TestData/raw` holds three small ARWs cut from a real A7R II photo (uncompressed, compressed, and one
+tagged as a portrait), each with an SR2 block encrypted as the camera does, with the sensor values, developed picture
+and sRGB rendering each must give; four lossless JPEG streams; a linear DNG; and a mosaic DNG to refuse.
+`make_raw_tests.py` writes them with the Python mirrors of the C# there (`arw.py`, `develop.py`, `demosaic.py`,
+`lj92.py`, `dng.py`), and LibRaw reads the ARWs to the same sensor values, black level and white balance, and the
+DNGs exactly (`libraw_ref.py`, `check_arw.py`). The EditMode test `RawTests` runs `RawConformance` on the folder: the
+sensor values exactly; the development within float rounding of `develop.py`'s; the sRGB rendering and the viewer, at
+1:1 and zoomed out; lossless JPEG read exactly and written byte for byte; the DNG read with its crop and colour tags;
+every developed picture saved as a DNG and read back (within 2 linear steps, the 16-bit curve's rounding); names,
+save formats, batch naming, an unsupported camera, and 240 damaged files (each must fail with a message). With the
+real photos in `real/` (`DSC01424.ARW` uncompressed, `DSC01425.ARW` compressed) it also checks them against
+`real-*.txt` (the sensor sums, 4000 developed samples) and reports how long they take to open and to save. It writes
+`raw-report.txt` and the DNGs it made (`written/`); `check_dng.py` reads those with LibRaw and tifffile. `real/` and
+`written/` are left out of git (the folder's `.gitignore`).
+
 ---
 
 ## Project layout
 
 ```
 Assets/FisheyeFriend/Core      the library: the defish model and its adjustment (DefishModel), the point pairs
-                               (HemiMapping, ThinPlateSpline), DefishGeometry, Defisher, DefishPreview, the warp
-                               resampler, codecs (JPEG/PNG/TIFF with metadata), batch planning, the GPU's
-                               preparation (GpuPlan) and the conformance suites (Testing/Conformance,
-                               Testing/TiffConformance)
-Assets/FisheyeFriend/Gpu       the compute shader (Resources/FisheyeFriendDefish.compute) and GpuDefisher
+                               (HemiMapping, ThinPlateSpline), DefishGeometry, Defisher, DefishPreview, LiveViewPlan, the warp
+                               resampler, codecs (JPEG/PNG/TIFF/DNG with metadata), camera raw (Raw: Sony ARW,
+                               demosaicing, developing), batch planning, the GPU's preparation (GpuPlan) and
+                               the conformance suites (Testing/Conformance, Testing/TiffConformance,
+                               Testing/RawConformance)
+Assets/FisheyeFriend/Gpu       the compute shaders (Resources/FisheyeFriendDefish.compute, FisheyeFriendLive.compute),
+                               GpuDefisher and GpuLiveView (the main window's live preview)
 Assets/FisheyeFriend/App       the app: FisheyeFriendApp (shell), InteractiveMode, BatchMode, Projection, DefishEngine,
                                SettingsPanel (with the curve editor), LivePreview, viewer, styles, native file
                                dialogs, prefs, config
@@ -365,7 +451,8 @@ Assets/StreamingAssets         fisheye-friend-config.json, defish-hemi-model.jso
                                (the original point pairs)
 Tools/Bench                    command-line bench: self-tests, the conformance suite, the GPU emulator, the quality
                                experiment, timing; gpu_model_f32.py, the GPU's model in float32 (Python)
-Tools/TestData                 golden points (golden.py) and golden renders; tiff/, the TIFF test files
+Tools/TestData                 golden points (golden.py) and golden renders; tiff/ and raw/, the TIFF and camera raw
+                               test files
 Legacy (Unity 2021)            the previous project, unchanged
 ```
 

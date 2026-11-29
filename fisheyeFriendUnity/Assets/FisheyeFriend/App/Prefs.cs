@@ -18,7 +18,7 @@ namespace FisheyeFriend.App
         {
             "OutputSize", "Edges", "Kernel", "Radius", "Light", "Antialias", "Aperture", "DefishOnOpen",
             "Strength", "AmountX", "AmountY", "ShapeX", "ShapeY", "DefishLinked", "CurveSnap", "UseGpu",
-            "SaveFormat", "OpenDir", "SaveDir", "Mode", "ShowTooltips", "BatchIn", "BatchOut", "BatchSubfolders", "BatchOverwrite", "BatchSuffix", "SettingsVersion",
+            "SaveFormat", "SaveFormatRaw", "OpenDir", "SaveDir", "Mode", "ShowTooltips", "BatchIn", "BatchOut", "BatchSubfolders", "BatchOverwrite", "BatchSuffix", "SettingsVersion",
         };
 
         public static string GetString(string key, string fallback)

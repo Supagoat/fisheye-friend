@@ -22,6 +22,7 @@ namespace FisheyeFriend.Core.Batch
         public string OutputPath;
         /// <summary>Path relative to the input folder, for display.</summary>
         public string RelativePath;
+        /// <summary>The format the output is written in: the input's, or DNG for a camera raw.</summary>
         public ImageFileFormat Format;
         public BatchItemStatus Status = BatchItemStatus.Pending;
         public string Message = "";
@@ -114,7 +115,9 @@ namespace FisheyeFriend.Core.Batch
             {
                 string rel = GetRelativePath(input, f);
                 string relDir = Path.GetDirectoryName(rel) ?? "";
-                string ext = Path.GetExtension(f);
+                var inFormat = ImageIO.FormatFromExtension(f);
+                var outFormat = ImageIO.OutputFormatFor(inFormat);           // a camera raw is saved as DNG
+                string ext = outFormat == inFormat ? Path.GetExtension(f) : ImageIO.DefaultExtension(outFormat);
                 string outName = Path.GetFileNameWithoutExtension(f) + suffix + ext;
                 string outPath = Path.Combine(output, relDir, outName);
                 var item = new BatchItem
@@ -122,7 +125,7 @@ namespace FisheyeFriend.Core.Batch
                     InputPath = f,
                     OutputPath = outPath,
                     RelativePath = rel,
-                    Format = ImageIO.FormatFromExtension(f),
+                    Format = outFormat,
                 };
                 if (string.Equals(Normalize(outPath), Normalize(f), PathComparison))
                 {
@@ -141,7 +144,7 @@ namespace FisheyeFriend.Core.Batch
                 }
                 items.Add(item);
             }
-            if (items.Count == 0) error = "No .jpg, .jpeg, .png, .tif or .tiff files found in " + input;
+            if (items.Count == 0) error = "No .jpg, .jpeg, .png, .tif, .tiff, .arw or .dng files found in " + input;
             return items;
         }
 

@@ -1,0 +1,177 @@
+// FisheyeFriendLive.compute: the live preview of the defish in the main window (driven by GpuLiveView).
+//
+// The open photo is uploaded once (LiveCopy), with mip levels each averaged from the one before in linear light (LiveDown),
+// as the viewer's own zoomed-out views are. Each picture (Live) then takes every pixel of the visible part of the window
+// to the result point it shows, and that through LiveViewPlan's chain (the turn into the lens frame, the canvas, the
+// geometry's node grid with its Catmull-Rom interpolation, the turn back) to the photo, and samples the photo there:
+// bicubically (Catmull-Rom) where a window pixel covers at most a photo pixel, from the mip levels (trilinear, anisotropic)
+// where it covers two or more, and a blend of the two between. Where the result is magnified, every window pixel of a
+// result pixel shows that pixel's centre, as the viewer shows a result.
+//
+// The photo's samples are sRGB-encoded 8-bit, as the viewer's are; the picture is written the same way (or in linear light
+// for a project in the linear colour space).
+
+#pragma kernel Live
+#pragma kernel LiveDown
+#pragma kernel LiveCopy
+
+float3 ToLinear(float3 c)
+{
+    c = saturate(c);
+    float3 lo = c / 12.92, hi = pow((c + 0.055) / 1.055, 2.4);
+    return lerp(hi, lo, step(c, 0.04045));
+}
+
+float3 FromLinear(float3 c)
+{
+    c = saturate(c);
+    float3 lo = c * 12.92, hi = 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    return lerp(hi, lo, step(c, 0.0031308));
+}
+
+// Catmull-Rom weights at x (0..1) for the 4 samples around it, and their derivatives (as DefishGeometry.CatmullRom)
+void CatmullRom(float x, out float4 w, out float4 d)
+{
+    float x2 = x * x, x3 = x2 * x;
+    w = 0.5 * float4(-x3 + 2 * x2 - x, 3 * x3 - 5 * x2 + 2, -3 * x3 + 4 * x2 + x, x3 - x2);
+    d = 0.5 * float4(-3 * x2 + 4 * x - 1, 9 * x2 - 10 * x, -9 * x2 + 8 * x + 1, 3 * x2 - 2 * x);
+}
+
+// ============================================================================ the photo's upload and mip levels
+
+Texture2D<float4> _DownSrc;
+RWTexture2D<float4> _DownDst;
+RWTexture2D<float4> _DownMip;
+int2 _DownSrcSize;
+int2 _DownDstSize;
+
+[numthreads(8, 8, 1)]
+void LiveCopy(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _DownDstSize.x || (int)id.y >= _DownDstSize.y) return;
+    _DownMip[id.xy] = _DownSrc.Load(int3(id.xy, 0));
+}
+
+// one level from the one before: each texel the mean of 2 x 2 in linear light (the last row or column repeated where the
+// level before has an odd size), written to the level and to a texture the next level is made from
+[numthreads(8, 8, 1)]
+void LiveDown(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _DownDstSize.x || (int)id.y >= _DownDstSize.y) return;
+    int2 b = int2(id.xy) * 2, hi = _DownSrcSize - 1;
+    float4 s = 0;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        float4 c = _DownSrc.Load(int3(min(b + int2(k & 1, k >> 1), hi), 0));
+        s += float4(ToLinear(c.rgb), c.a);
+    }
+    s *= 0.25;
+    float4 o = float4(FromLinear(s.rgb), s.a);
+    _DownDst[id.xy] = o;
+    _DownMip[id.xy] = o;
+}
+
+// ============================================================================ the picture
+
+Texture2D<float4> _LiveSrc;
+SamplerState sampler_LiveSrc;         // the texture's own: trilinear, anisotropic, clamped (past the photo: its edge)
+float4 _LiveSrcSize;                  // width, height, 1/width, 1/height (texels)
+StructuredBuffer<float2> _LiveNodes;  // the geometry's nodes: the photo point (s, t) at each, row by row
+int2 _LiveGridSize;                   // nodes across, down
+float4 _LiveGrid;                     // u, v of the first node; 1/cell width, 1/cell height
+float4 _LiveCanvas;                   // the canvas: u0, v0, width, height
+float4 _LiveTurn, _LiveTurnC;         // upright result -> lens frame: (x, y) -> (T.xy . (x, y), T.zw . (x, y)) + C.xy
+float4 _LiveBack, _LiveBackC;         // lens frame photo -> upright photo, the same way
+float4 _LiveResult;                   // the result's width, height, 1/width, 1/height
+float4 _LiveView;                     // the result point of window pixel (0, 0)'s centre (x, y); result pixels per window pixel; whole pixels (1/0)
+RWTexture2D<float4> _LiveOut;
+int2 _LiveOutSize;
+int _LiveOutLinear;
+
+// the geometry's map at (u, v): the photo point (s, t), and J = d(s, t)/d(u, v) (as DefishGeometry.Map)
+float2 MapGrid(float2 uv, out float2x2 J)
+{
+    float2 f = (uv - _LiveGrid.xy) * _LiveGrid.zw;
+    int2 c = clamp(int2(floor(f)), int2(1, 1), _LiveGridSize - 3);
+    float2 a = f - float2(c);
+    float4 wa, da, wb, db;
+    CatmullRom(a.x, wa, da);
+    CatmullRom(a.y, wb, db);
+    float2 m = 0, mu = 0, mv = 0;
+    [unroll] for (int r = 0; r < 4; r++)
+    {
+        int o = (c.y - 1 + r) * _LiveGridSize.x + c.x - 1;
+        float2 n0 = _LiveNodes[o], n1 = _LiveNodes[o + 1], n2 = _LiveNodes[o + 2], n3 = _LiveNodes[o + 3];
+        float2 row = wa.x * n0 + wa.y * n1 + wa.z * n2 + wa.w * n3;
+        float2 drow = da.x * n0 + da.y * n1 + da.z * n2 + da.w * n3;
+        m += wb[r] * row;
+        mu += wb[r] * drow;
+        mv += db[r] * row;
+    }
+    J = float2x2(mu.x * _LiveGrid.z, mv.x * _LiveGrid.w,
+                 mu.y * _LiveGrid.z, mv.y * _LiveGrid.w);
+    return m;
+}
+
+// Catmull-Rom on the photo's own texels (level 0), edges repeated
+float4 Bicubic(float2 tuv)
+{
+    float2 x = tuv * _LiveSrcSize.xy - 0.5;
+    float2 f = floor(x);
+    float2 a = x - f;
+    float4 wx, wy, dx, dy;
+    CatmullRom(a.x, wx, dx);
+    CatmullRom(a.y, wy, dy);
+    int2 i0 = int2(f) - 1;
+    int2 hi = int2(_LiveSrcSize.xy) - 1;
+    float4 sum = 0;
+    [unroll] for (int r = 0; r < 4; r++)
+    {
+        int y = clamp(i0.y + r, 0, hi.y);
+        float4 row = 0;
+        [unroll] for (int k = 0; k < 4; k++)
+            row += wx[k] * _LiveSrc.Load(int3(clamp(i0.x + k, 0, hi.x), y, 0));
+        sum += wy[r] * row;
+    }
+    return saturate(sum);
+}
+
+[numthreads(8, 8, 1)]
+void Live(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _LiveOutSize.x || (int)id.y >= _LiveOutSize.y) return;
+    float down = (float)(_LiveOutSize.y - 1 - (int)id.y);           // the window's rows run down, the texture's up
+    float2 rp = _LiveView.xy + float2((float)id.x, down) * _LiveView.z;
+    if (_LiveView.w > 0.5) rp = floor(rp) + 0.5;                    // a magnified result pixel shows its centre
+    float2 n = rp * _LiveResult.zw;                                 // the upright result, normalised
+    float2x2 T = float2x2(_LiveTurn.xy, _LiveTurn.zw);
+    float2x2 B = float2x2(_LiveBack.xy, _LiveBack.zw);
+    float2 o = mul(T, n) + _LiveTurnC.xy;                           // the lens frame's output
+    float2 uv = _LiveCanvas.xy + o * _LiveCanvas.zw;                // the defished frame
+    float2x2 J;
+    float2 st = MapGrid(uv, J);                                     // the photo, in the lens frame
+    float2 p = mul(B, st) + _LiveBackC.xy;                          // the upright photo
+    float2 tuv = float2(p.x, 1 - p.y);                              // the texture's rows run up
+
+    // a window pixel's footprint in the photo (texture coordinates), for the mip level
+    float2 stepN = _LiveView.z * _LiveResult.zw;
+    float2 gx = mul(B, mul(J, mul(T, float2(stepN.x, 0)) * _LiveCanvas.zw));
+    float2 gy = mul(B, mul(J, mul(T, float2(0, stepN.y)) * _LiveCanvas.zw));
+    gx.y = -gx.y;
+    gy.y = -gy.y;
+    float texels = max(length(gx * _LiveSrcSize.xy), length(gy * _LiveSrcSize.xy));
+    float lod = log2(max(texels, 1e-6));
+
+    float4 c;
+    if (lod >= 1)
+    {
+        c = _LiveSrc.SampleGrad(sampler_LiveSrc, tuv, gx, gy);
+    }
+    else
+    {
+        c = Bicubic(tuv);
+        if (lod > 0) c = lerp(c, _LiveSrc.SampleLevel(sampler_LiveSrc, tuv, 1), lod);
+    }
+    if (_LiveOutLinear != 0) c.rgb = ToLinear(c.rgb);
+    _LiveOut[id.xy] = c;
+}

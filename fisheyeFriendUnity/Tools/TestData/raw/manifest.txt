@@ -1,0 +1,18 @@
+# RAW test cases (make_raw_tests.py; read by RawConformance). Tab-separated; lists are comma-separated.
+# lj92    name  stream  samples.png
+# arw     name  file.arw  mosaic.png  developed.png  srgb.png  orientation  black(4)  white  wb(3)  crop(4)  camera_to_srgb(9)  source
+#         (developed.png is upright, as the apps open the file; srgb.png is developed.png rendered by RenderSrgb)
+# dng     name  file.dng  picture.png  wb(3)  color_matrix(9)  crop(4)  source
+# reject  name  file
+# real    file (in real/)  reference.txt
+arw	syn-uncompressed	syn-uncompressed.arw	syn-uncompressed-mosaic.png	syn-uncompressed-developed.png	syn-uncompressed-srgb.png	1	512,512,512,512	16383	2.45703125,1,1.58203125	0,0,256,160	4.2840533285835285,-0.566020221521953,-0.2809197869630016,-0.44017878351829276,1.6220624869722424,-0.7007003426108364,-0.0032549652283311724,-0.38987252494183683,2.200917572294699	Sony ARW, uncompressed
+arw	syn-compressed	syn-compressed.arw	syn-compressed-mosaic.png	syn-compressed-developed.png	syn-compressed-srgb.png	1	512,512,512,512	16250	2.45703125,1,1.58203125	0,0,256,160	4.2840533285835285,-0.566020221521953,-0.2809197869630016,-0.44017878351829276,1.6220624869722424,-0.7007003426108364,-0.0032549652283311724,-0.38987252494183683,2.200917572294699	Sony ARW, compressed
+arw	syn-portrait	syn-portrait.arw	syn-portrait-mosaic.png	syn-portrait-developed.png	syn-portrait-srgb.png	6	512,512,512,512	16383	2.45703125,1,1.58203125	0,0,256,160	4.2840533285835285,-0.566020221521953,-0.2809197869630016,-0.44017878351829276,1.6220624869722424,-0.7007003426108364,-0.0032549652283311724,-0.38987252494183683,2.200917572294699	Sony ARW, uncompressed
+lj92	random-37x23x3	lj92-random-37x23x3.ljpg	lj92-random-37x23x3.png
+lj92	smooth-64x48x1	lj92-smooth-64x48x1.ljpg	lj92-smooth-64x48x1.png
+lj92	noise-40x30x2	lj92-noise-40x30x2.ljpg	lj92-noise-40x30x2.png
+lj92	picture-256x160x3	lj92-picture-256x160x3.ljpg	lj92-picture-256x160x3.png
+dng	py-linear	py-linear.dng	py-linear.png	2.45703125,1,1.58203125	0.6629,-0.19,-0.0483,-0.4618,1.2349,0.255,-0.0622,0.1381,0.6514	2,2,252,156	DNG, linear
+reject	a mosaic DNG	reject-mosaic.dng
+real	DSC01424.ARW	real-DSC01424.txt
+real	DSC01425.ARW	real-DSC01425.txt

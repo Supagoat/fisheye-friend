@@ -6,9 +6,21 @@ using UnityEngine;
 
 namespace FisheyeFriend.App.UI
 {
+    /// <summary>A picture made on the GPU as it is shown (the live preview): the viewer asks it for the part in view.</summary>
+    internal interface ILivePicture
+    {
+        /// <summary>
+        /// The picture of the part of it a view <paramref name="width"/> x <paramref name="height"/> pixels shows: view pixel
+        /// (i, j), from the top left, shows picture point ((i + 0.5 + offsetX) / scale, (j + 0.5 + offsetY) / scale) (pixel edges
+        /// at whole numbers), or that pixel's centre when <paramref name="wholePixels"/>. Null when there is nothing to show yet.
+        /// </summary>
+        Texture Render(int width, int height, double offsetX, double offsetY, double scale, bool wholePixels);
+    }
+
     /// <summary>
     /// GPU copy of one image for the viewer: point-filtered tiles (so images larger than the GPU's
-    /// texture limit still display), plus whole-number reductions built on demand for zooming out.
+    /// texture limit still display), plus whole-number reductions built on demand for zooming out. Or a live picture
+    /// (<see cref="Live"/>), which has a size but no pixels of its own.
     /// </summary>
     internal sealed class ImageLayer : IDisposable
     {
@@ -34,6 +46,21 @@ namespace FisheyeFriend.App.UI
 
         public PixelImage Image { get; private set; }
         public TileSet Full { get; private set; }
+
+        /// <summary>A picture made as it is shown (see <see cref="ForLive"/>), or null for an image's tiles.</summary>
+        public ILivePicture Live { get; private set; }
+        private int _liveW, _liveH;
+        private bool _liveAlpha;
+
+        public int Width => Image != null ? Image.Width : _liveW;
+        public int Height => Image != null ? Image.Height : _liveH;
+        public bool HasAlpha => Image != null ? Image.HasAlpha : _liveAlpha;
+
+        /// <summary>A layer for a live picture of the given size (pixels).</summary>
+        public static ImageLayer ForLive(ILivePicture picture, int width, int height, bool alpha)
+        {
+            return new ImageLayer { Live = picture, _liveW = width, _liveH = height, _liveAlpha = alpha };
+        }
 
         private readonly Dictionary<int, TileSet> _reduced = new Dictionary<int, TileSet>();
         private readonly HashSet<int> _building = new HashSet<int>();
@@ -250,7 +277,7 @@ namespace FisheyeFriend.App.UI
             float ppp = UiStyles.PixelsPerPoint;
             x = ((gui.x - view.x) * ppp - ox) / s - 0.5;
             y = ((gui.y - view.y) * ppp - oy) / s - 0.5;
-            return x >= -0.5 && y >= -0.5 && x <= _layer.Image.Width - 0.5 && y <= _layer.Image.Height - 0.5;
+            return x >= -0.5 && y >= -0.5 && x <= _layer.Width - 0.5 && y <= _layer.Height - 0.5;
         }
 
         public void SetMaxZoom(int max)
@@ -265,21 +292,21 @@ namespace FisheyeFriend.App.UI
         /// </summary>
         public void Show(ImageLayer layer, bool keepView)
         {
-            if (keepView && layer != null && layer.Image != null && _shownW > 0 && _shownH > 0)
+            if (keepView && layer != null && layer.Width > 0 && _shownW > 0 && _shownH > 0)
             {
                 double rx = _cx / _shownW, ry = _cy / _shownH;
                 _layer = layer;
-                _shownW = layer.Image.Width;
-                _shownH = layer.Image.Height;
+                _shownW = layer.Width;
+                _shownH = layer.Height;
                 _cx = rx * _shownW;
                 _cy = ry * _shownH;
                 return;
             }
             _layer = layer;
-            if (layer != null && layer.Image != null)
+            if (layer != null && layer.Width > 0)
             {
-                _shownW = layer.Image.Width;
-                _shownH = layer.Image.Height;
+                _shownW = layer.Width;
+                _shownH = layer.Height;
                 _cx = _shownW * 0.5;
                 _cy = _shownH * 0.5;
                 _fitPending = true;
@@ -327,13 +354,13 @@ namespace FisheyeFriend.App.UI
             {
                 if (z > _maxZoom) break;
                 int mag = z >= 1 ? z : 1, red = z >= 1 ? 1 : -z;
-                double w = Math.Ceiling(_layer.Image.Width / (double)red) * mag;
-                double h = Math.Ceiling(_layer.Image.Height / (double)red) * mag;
+                double w = Math.Ceiling(_layer.Width / (double)red) * mag;
+                double h = Math.Ceiling(_layer.Height / (double)red) * mag;
                 if (w <= availW && h <= availH) best = z;
             }
             _zoom = best;
-            _cx = _layer.Image.Width * 0.5;
-            _cy = _layer.Image.Height * 0.5;
+            _cx = _layer.Width * 0.5;
+            _cy = _layer.Height * 0.5;
             _fitPending = false;
         }
 
@@ -372,8 +399,8 @@ namespace FisheyeFriend.App.UI
         private void ClampCentre()
         {
             if (_layer == null) return;
-            _cx = Math.Max(0, Math.Min(_layer.Image.Width, _cx));
-            _cy = Math.Max(0, Math.Min(_layer.Image.Height, _cy));
+            _cx = Math.Max(0, Math.Min(_layer.Width, _cx));
+            _cy = Math.Max(0, Math.Min(_layer.Height, _cy));
         }
 
         /// <summary>Handles mouse input for the view area. Call once per OnGUI event before drawing.</summary>
@@ -448,7 +475,7 @@ namespace FisheyeFriend.App.UI
             double s = ScaleFactor;
             int x = (int)Math.Floor((localPx.x - ox) / s);
             int y = (int)Math.Floor((localPx.y - oy) / s);
-            if (x < 0 || y < 0 || x >= _layer.Image.Width || y >= _layer.Image.Height) Hover = null;
+            if (x < 0 || y < 0 || x >= _layer.Width || y >= _layer.Height) Hover = null;
             else Hover = new Vector2Int(x, y);
         }
 
@@ -465,9 +492,14 @@ namespace FisheyeFriend.App.UI
             float ppp = UiStyles.PixelsPerPoint;
             _viewSizePx = new Vector2(Mathf.Round(view.width * ppp), Mathf.Round(view.height * ppp));
             ui.Fill(view, UiStyles.ViewerBackground);
-            if (_layer == null || _layer.Full == null) return;
+            if (_layer == null || (_layer.Full == null && _layer.Live == null)) return;
             if (_fitPending) FitNow();
             if (Event.current.type != EventType.Repaint) return;
+            if (_layer.Live != null)
+            {
+                DrawLive(view, ui, ppp);
+                return;
+            }
 
             ImageLayer.TileSet set = Red == 1 ? _layer.Full : _layer.GetReduced(Red);
             bool fallback = set == null; // reduction still being built: draw full tiles scaled for now
@@ -476,7 +508,7 @@ namespace FisheyeFriend.App.UI
             double ox, oy;
             Origin(out ox, out oy);
             double tileScale = fallback ? Mag / (double)Red : Mag;
-            bool alpha = _layer.Image.HasAlpha;
+            bool alpha = _layer.HasAlpha;
 
             GUI.BeginClip(view);
             foreach (var t in set.Tiles)
@@ -493,6 +525,27 @@ namespace FisheyeFriend.App.UI
                 GUI.DrawTexture(r, t.Tex, ScaleMode.StretchToFill, true);
             }
             GUI.EndClip();
+        }
+
+        /// <summary>A live picture: the part inside the view, made for it at the view's zoom, on whole view pixels as tiles are.</summary>
+        private void DrawLive(Rect view, UiStyles ui, float ppp)
+        {
+            double ox, oy;
+            Origin(out ox, out oy);
+            double s = ScaleFactor;
+            int x0 = (int)Math.Max(0, ox), y0 = (int)Math.Max(0, oy);
+            int x1 = (int)Math.Min(_viewSizePx.x, Math.Ceiling(ox + _layer.Width * s));
+            int y1 = (int)Math.Min(_viewSizePx.y, Math.Ceiling(oy + _layer.Height * s));
+            if (x1 <= x0 || y1 <= y0) return;
+            var tex = _layer.Live.Render(x1 - x0, y1 - y0, x0 - ox, y0 - oy, s, Mag > 1);
+            if (tex == null) return;
+            var r = new Rect(view.x + x0 / ppp, view.y + y0 / ppp, (x1 - x0) / ppp, (y1 - y0) / ppp);
+            if (_layer.HasAlpha)
+            {
+                float cell = 8f / ppp;
+                GUI.DrawTextureWithTexCoords(r, ui.Checker, new Rect(0, 0, r.width / (2 * cell), r.height / (2 * cell)));
+            }
+            GUI.DrawTexture(r, tex, ScaleMode.StretchToFill, true);
         }
     }
 }

@@ -4,12 +4,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using FisheyeFriend.Core.Codecs;
 using FisheyeFriend.Core.Imaging;
+using FisheyeFriend.Core.Raw;
 using UnityEngine;
 
 namespace FisheyeFriend.App.IO
 {
     /// <summary>
-    /// Loads JPEG, PNG and TIFF files into an upright <see cref="PixelImage"/>.
+    /// Loads JPEG, PNG, TIFF and camera raw (Sony ARW, linear DNG) files into an upright <see cref="PixelImage"/>.
+    /// Raw files are developed on a worker thread (RawDevelop).
     /// PNG and TIFF use the core decoders (16-bit preserved) on a worker thread. JPEG pixels are decoded with
     /// Unity's ImageConversion, which must run on the main thread, so <see cref="LoadAsync"/> must be
     /// awaited from the main thread. EXIF and ICC data are kept for writing back out.
@@ -33,6 +35,9 @@ namespace FisheyeFriend.App.IO
             if (format == ImageFileFormat.Tiff)
                 return await Task.Run(() => ImageIO.MakeUpright(TiffCodec.Decode(bytes)), ct);
 
+            if (format == ImageFileFormat.Arw || format == ImageFileFormat.Dng)
+                return await Task.Run(() => ImageIO.MakeUpright(RawDevelop.Decode(bytes)), ct);
+
             if (format == ImageFileFormat.Jpeg)
             {
                 JpegInfo info = JpegInfo.Read(bytes);
@@ -50,7 +55,7 @@ namespace FisheyeFriend.App.IO
                 bool decoderTurned = info.Width != info.Height && w == info.Height && h == info.Width;
                 return await Task.Run(() => ImageIO.MakeUpright(FromColor32(px, w, h, info), decoderTurned), ct);
             }
-            throw new InvalidDataException("Not a JPEG, PNG or TIFF file.");
+            throw new InvalidDataException("Not a JPEG, PNG, TIFF, ARW or DNG file.");
         }
 
         private static Color32[] DecodeJpegOnMainThread(byte[] bytes, out int w, out int h)

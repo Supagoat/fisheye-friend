@@ -57,7 +57,9 @@ namespace FisheyeFriend.App
         {
             Projection.Tick();
             _pacer.Tick(_interactive.Busy || _batch.Busy || (!Projection.Ready && !Projection.Failed));
+            _panel.MainPreview = _mode == Mode.Interactive && _interactive.LiveOn;
             _panel.Tick(Settings, _mode == Mode.Interactive ? _interactive.Original : null, Projection);
+            if (_mode == Mode.Interactive) _interactive.Tick(_panel.Geometry);
             if (!_projectionReported && Projection.Failed)
             {
                 _projectionReported = true;

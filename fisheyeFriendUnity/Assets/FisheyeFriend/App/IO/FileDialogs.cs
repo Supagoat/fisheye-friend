@@ -23,13 +23,15 @@ namespace FisheyeFriend.App.IO
             Jpeg,
             Png,
             Tiff,
+            /// <summary>Linear DNG: only for photos opened from a camera raw.</summary>
+            Dng,
         }
 
         public static Task<string> OpenImageAsync(string title, string startDir)
         {
 #if UNITY_EDITOR
             string p = UnityEditor.EditorUtility.OpenFilePanelWithFilters(title, ExistingDir(startDir) ?? "",
-                new[] { "Images", "jpg,jpeg,png,tif,tiff,JPG,JPEG,PNG,TIF,TIFF" });
+                new[] { "Images", "jpg,jpeg,png,tif,tiff,arw,dng,JPG,JPEG,PNG,TIF,TIFF,ARW,DNG" });
             return Task.FromResult(string.IsNullOrEmpty(p) ? null : p);
 #else
             return RunExternalAsync("open", title, ExistingDir(startDir), null, SaveFormat.Jpeg);
@@ -49,7 +51,7 @@ namespace FisheyeFriend.App.IO
         public static Task<string> SaveImageAsync(string title, string startDir, string defaultName, SaveFormat format)
         {
 #if UNITY_EDITOR
-            string ext = format == SaveFormat.Png ? "png" : format == SaveFormat.Tiff ? "tif" : "jpg";
+            string ext = format == SaveFormat.Png ? "png" : format == SaveFormat.Tiff ? "tif" : format == SaveFormat.Dng ? "dng" : "jpg";
             string p = UnityEditor.EditorUtility.SaveFilePanel(title, ExistingDir(startDir) ?? "",
                 Path.GetFileNameWithoutExtension(defaultName), ext);
             return Task.FromResult(string.IsNullOrEmpty(p) ? null : p);
@@ -121,9 +123,9 @@ activate
 try
 	if k is ""open"" then
 		if d is """" then
-			set f to choose file with prompt p of type {""public.jpeg"", ""public.png"", ""public.tiff""}
+			set f to choose file with prompt p of type {""public.jpeg"", ""public.png"", ""public.tiff"", ""public.camera-raw-image""}
 		else
-			set f to choose file with prompt p of type {""public.jpeg"", ""public.png"", ""public.tiff""} default location (POSIX file d as alias)
+			set f to choose file with prompt p of type {""public.jpeg"", ""public.png"", ""public.tiff"", ""public.camera-raw-image""} default location (POSIX file d as alias)
 		end if
 	else if k is ""folder"" then
 		if d is """" then
@@ -178,13 +180,13 @@ if ($kind -eq 'folder') {
 } elseif ($kind -eq 'open') {
   $d = New-Object System.Windows.Forms.OpenFileDialog
   $d.Title = $prompt
-  $d.Filter = 'Images (*.jpg;*.jpeg;*.png;*.tif;*.tiff)|*.jpg;*.jpeg;*.png;*.tif;*.tiff'
+  $d.Filter = 'Images (*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.arw;*.dng)|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.arw;*.dng'
   if ($dir) { $d.InitialDirectory = $dir }
   if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.FileName) }
 } else {
   $d = New-Object System.Windows.Forms.SaveFileDialog
   $d.Title = $prompt
-  $d.Filter = 'JPEG (*.jpg)|*.jpg|PNG (*.png)|*.png|TIFF (*.tif)|*.tif'; $d.FilterIndex = [int]$env:FF_FILTER
+  $d.Filter = 'JPEG (*.jpg)|*.jpg|PNG (*.png)|*.png|TIFF (*.tif)|*.tif|DNG (*.dng)|*.dng'; $d.FilterIndex = [int]$env:FF_FILTER
   $d.FileName = $env:FF_NAME
   if ($dir) { $d.InitialDirectory = $dir }
   if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.FileName) }
@@ -204,7 +206,7 @@ if ($kind -eq 'folder') {
             psi.EnvironmentVariables["FF_PROMPT"] = title ?? "";
             psi.EnvironmentVariables["FF_DIR"] = dir ?? "";
             psi.EnvironmentVariables["FF_NAME"] = name ?? "";
-            psi.EnvironmentVariables["FF_FILTER"] = format == SaveFormat.Png ? "2" : format == SaveFormat.Tiff ? "3" : "1";
+            psi.EnvironmentVariables["FF_FILTER"] = format == SaveFormat.Png ? "2" : format == SaveFormat.Tiff ? "3" : format == SaveFormat.Dng ? "4" : "1";
             return RunProcess(psi, null);
         }
 
@@ -219,7 +221,7 @@ if ($kind -eq 'folder') {
             }
             else if (kind == "open")
             {
-                sb.Append(" --file-filter=").Append(Quote("Images | *.jpg *.jpeg *.png *.tif *.tiff *.JPG *.JPEG *.PNG *.TIF *.TIFF"));
+                sb.Append(" --file-filter=").Append(Quote("Images | *.jpg *.jpeg *.png *.tif *.tiff *.arw *.dng *.JPG *.JPEG *.PNG *.TIF *.TIFF *.ARW *.DNG"));
                 if (dir != null) sb.Append(" --filename=").Append(Quote(dir + "/"));
             }
             else

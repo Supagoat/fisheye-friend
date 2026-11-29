@@ -45,6 +45,7 @@ namespace FisheyeFriend.App.UI
         private int _imageSerial;
         private Task<Reduced> _reducing;
         private Reduced _reduced;
+        private bool _reduceStarted;
 
         // the picture being made, and the last one made
         private Task<Result> _job;
@@ -89,9 +90,16 @@ namespace FisheyeFriend.App.UI
                 _image = _wantImage;
                 _imageSerial++;
                 _reduced = null;
+                _reduceStarted = false;
                 HasPicture = false;
+                _reducing = null;
+            }
+            // the reduced copy is made when a picture is first wanted (not while the main window previews on the GPU)
+            if (_image != null && !_reduceStarted && _wantW > 0 && _wantH > 0)
+            {
+                _reduceStarted = true;
                 var img = _image;
-                _reducing = img == null ? null : Task.Run(() => Reduce(img));
+                _reducing = Task.Run(() => Reduce(img));
             }
             if (_reducing != null && _reducing.IsCompleted)
             {

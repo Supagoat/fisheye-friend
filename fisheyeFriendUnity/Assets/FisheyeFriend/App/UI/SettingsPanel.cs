@@ -66,6 +66,7 @@ namespace FisheyeFriend.App.UI
         private DefishGeometry _geometry;       // for the photo and the current adjustment: the full one, else the preview's
         private bool _geometryApprox;           // _geometry is the preview's coarse one
         private bool _folds;
+        private bool _smallPreview = true;      // the small preview is drawn (not while the main window previews on the GPU)
 
         // the preview's size, measured when it was last drawn
         private int _thumbW, _thumbH;
@@ -101,6 +102,12 @@ namespace FisheyeFriend.App.UI
             return s.Kernel + " " + s.Radius.ToString("0.#", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>True while the main window shows the settings live (on the GPU): the small preview is then left out.</summary>
+        public bool MainPreview { get; set; }
+
+        /// <summary>The geometry for the open photo and the current adjustment (the full one, else the quick preview's), or null.</summary>
+        public DefishGeometry Geometry => _geometry;
+
         /// <summary>
         /// Follows the settings and the open photo: asks for the geometry and the preview they need. Call once per frame
         /// from Update, after <see cref="Projection.Tick"/>.
@@ -121,7 +128,9 @@ namespace FisheyeFriend.App.UI
             var full = projection.PeekGeometry(aspect, s.Adjust);
             if (full == null && settled) full = projection.TryGeometry(aspect, s.Adjust);
 
-            _preview.Want(image, aspect, s.Adjust, _thumbW, _thumbH);
+            _smallPreview = !MainPreview;
+            // without its picture the quick preview still makes the coarse geometry (the fold check, the size, the main window's preview)
+            _preview.Want(image, aspect, s.Adjust, _smallPreview ? _thumbW : 0, _smallPreview ? _thumbH : 0);
             _preview.Tick(projection);
 
             var coarse = _preview.GeometryKey == key ? _preview.Geometry : null;
@@ -144,6 +153,7 @@ namespace FisheyeFriend.App.UI
             bool approx = _geometryApprox;
             bool folds = _folds;
             bool linked = _linked;
+            bool smallPreview = _smallPreview;
             bool adjustable = !projection.Ready || projection.Adjustable;
             bool fixedPairs = projection.Ready && !projection.Adjustable;
             bool sameSize = s.OutputSize == DefishOutputSize.SameAsPhoto;
@@ -161,7 +171,11 @@ namespace FisheyeFriend.App.UI
                                 "that frame, so the result may be slightly off.", ui.Error);
 
             // ---------------------------------------------------------------- preview
-            if (image != null) DrawPreview(ui, image);
+            if (image != null && smallPreview) DrawPreview(ui, image);
+            else if (image != null)
+                GUILayout.Label(new GUIContent("The main window shows the defish live as you change it. Defish (Ctrl/Cmd+Enter) for the full-quality result.",
+                    "Drawn on the GPU from the whole photo at the window's zoom, with the projection's own geometry. The full-quality result " +
+                    "uses the filter chosen below."), ui.MutedSmall);
 
             // ---------------------------------------------------------------- defish adjustment
             GUILayout.Label("DEFISH", ui.Section);
@@ -235,7 +249,8 @@ namespace FisheyeFriend.App.UI
             bool useGpu = ui.Toggle(gpuAvailable && _engine.Enabled, new GUIContent("Use the GPU",
                 "Defish on the graphics card: several times faster, with the same result. The GPU runs the same resampler on the " +
                 "same geometry; tested to give equal pixels except for the odd value on a rounding boundary, and then by one level " +
-                "(of 255, or of 65535 for 16-bit photos). Off: everything on the CPU."));
+                "(of 255, or of 65535 for 16-bit photos). It also shows the defish live in the main window as you change the settings. Off: everything on " +
+                "the CPU, with a small preview in this panel."));
             GUI.enabled = wasOn;
             if (gpuAvailable && useGpu != _engine.Enabled) _engine.Enabled = useGpu;
             if (!gpuAvailable) GUILayout.Label("Not available here: " + _engine.Unavailable + ". Defishing runs on the CPU.", ui.MutedSmall);

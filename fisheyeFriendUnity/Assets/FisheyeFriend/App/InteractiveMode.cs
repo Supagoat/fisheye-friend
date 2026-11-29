@@ -10,6 +10,7 @@ using FisheyeFriend.Core;
 using FisheyeFriend.Core.Codecs;
 using FisheyeFriend.Core.Defish;
 using FisheyeFriend.Core.Imaging;
+using FisheyeFriend.Gpu;
 using UnityEngine;
 
 namespace FisheyeFriend.App
@@ -33,7 +34,19 @@ namespace FisheyeFriend.App
         private CancellationTokenSource _cts;
         private string _busy;                       // non-null while working
         private FileDialogs.SaveFormat _saveFormat;
+        /// <summary>The save format for photos opened from a camera raw, remembered apart (DNG unless another is chosen).</summary>
+        private FileDialogs.SaveFormat _saveFormatRaw;
+        /// <summary>Whether the open photo is a raw, as of this frame's Layout event (so Layout and Repaint draw the same buttons).</summary>
+        private bool _rawShown;
         private string _lastSaved;
+
+        // the live preview on the GPU (see LiveOn): the Defished view shows it wherever the result isn't current
+        private readonly GpuLiveView _liveGpu;
+        private readonly LivePicture _live;
+        private ImageLayer _liveLayer;
+        private DefishSettings _liveSettings;       // the settings the live picture's plan was made with
+        private DefishSettings _seenSettings;       // the settings as last seen by Tick (to notice a change)
+        private bool _turnPending;                  // a setting changed while the original was shown: show the defished picture
 
         public InteractiveMode(FisheyeFriendApp app)
         {
@@ -41,13 +54,172 @@ namespace FisheyeFriend.App
             _viewer.SetMaxZoom(app.Config.maxZoom);
             _saveFormat = ParseSaveFormat(app.Config.defaultSaveFormat, FileDialogs.SaveFormat.Jpeg);
             _saveFormat = ParseSaveFormat(Prefs.GetString("SaveFormat", _saveFormat.ToString()), _saveFormat);
+            if (_saveFormat == FileDialogs.SaveFormat.Dng) _saveFormat = FileDialogs.SaveFormat.Jpeg;    // DNG is only for raws
+            _saveFormatRaw = ParseSaveFormat(Prefs.GetString("SaveFormatRaw", FileDialogs.SaveFormat.Dng.ToString()), FileDialogs.SaveFormat.Dng);
             _defishOnOpen = Prefs.GetBool("DefishOnOpen", app.Config.defishOnOpen);
+            string why;
+            try
+            {
+                _liveGpu = GpuLiveView.Create(out why);
+            }
+            catch (Exception e)
+            {
+                _liveGpu = null;
+                why = e.Message;
+            }
+            if (_liveGpu != null) _live = new LivePicture(_liveGpu);
+            else if (app.Engine.Available) Debug.Log("[Fisheye Friend] No live preview on the GPU (" + why + "): the panel shows a small one.");
         }
 
         public bool Busy => _busy != null;
         public PixelImage Original => _original;
 
         private bool ResultIsCurrent => _result != null && _resultSettings != null && _resultSettings.Same(_app.Settings);
+
+        // ============================================================================ the live preview
+
+        /// <summary>
+        /// True when the main window previews the settings live on the GPU (GpuLiveView): the Defished view then shows the live
+        /// picture wherever the result isn't current, and the settings panel leaves out its small preview.
+        /// </summary>
+        public bool LiveOn => _live != null && _live.Error == null && _app.Engine.UsesGpu;
+
+        /// <summary>The live picture is ready for the open photo and the current settings.</summary>
+        private bool LiveShowable => LiveOn && _liveLayer != null && _original != null && _liveGpu.Ready(_original);
+
+        /// <summary>What the Defished view shows: the result if it is current (or there is no live picture), else the live picture.</summary>
+        private ImageLayer DefishedLayer
+        {
+            get
+            {
+                if (_resultLayer != null && (ResultIsCurrent || !LiveShowable)) return _resultLayer;
+                return LiveShowable ? _liveLayer : null;
+            }
+        }
+
+        /// <summary>
+        /// Follows the settings; call once per frame from Update, after the settings panel's Tick, with its geometry. Keeps the
+        /// photo on the GPU and the live picture planned for the current settings, keeps the Defished view on what it should
+        /// show, and turns to it when a setting changes while the original is shown.
+        /// </summary>
+        public void Tick(DefishGeometry geometry)
+        {
+            if (_live == null) return;
+            var settings = _app.Settings;
+            bool changed = _seenSettings != null && !_seenSettings.Same(settings);
+            if (_seenSettings == null || changed) _seenSettings = settings.Clone();
+            if (!LiveOn || _original == null)
+            {
+                if (_liveGpu.Photo != null) _liveGpu.Clear();            // the GPU's memory back while it isn't used
+                if (_liveLayer != null) DropLive();
+                return;
+            }
+            if (!ReferenceEquals(_liveGpu.Photo, _original)) Upload(_original);
+            if (geometry != null && (_live.Plan == null || !_live.Plan.Fits(geometry, _original, settings)))
+            {
+                try
+                {
+                    var plan = LiveViewPlan.For(geometry, _original, settings);
+                    if (_liveLayer == null || _liveLayer.Width != plan.ResultWidth || _liveLayer.Height != plan.ResultHeight)
+                        _liveLayer = ImageLayer.ForLive(_live, plan.ResultWidth, plan.ResultHeight, _original.HasAlpha);
+                    _live.Plan = plan;
+                    _liveSettings = settings.Clone();
+                }
+                catch (Exception e)
+                {
+                    _live.Error = "Could not plan the live preview: " + e.Message;
+                    Debug.LogException(e);
+                    _app.ShowError(_live.Error + " The panel shows a small preview instead.");
+                    DropLive();
+                    return;
+                }
+            }
+            if (changed && !_showResult) _turnPending = true;
+            if (_turnPending && !_showResult && !Busy && DefishedLayer != null) SetShowResult(true);     // show what the change does
+            else if (_showResult) ShowDefished();
+        }
+
+        /// <summary>Keeps the Defished view on the picture it should show, at the same place (see ImageViewer.Show).</summary>
+        private void ShowDefished()
+        {
+            var want = DefishedLayer;
+            if (want == null)
+            {
+                _showResult = false;
+                if (_originalLayer != null && !ReferenceEquals(_viewer.Layer, _originalLayer)) _viewer.Show(_originalLayer, true);
+                return;
+            }
+            if (!ReferenceEquals(_viewer.Layer, want)) _viewer.Show(want, true);
+        }
+
+        private void DropLive()
+        {
+            _liveLayer = null;
+            _liveSettings = null;
+            if (_live != null) _live.Plan = null;
+            if (_showResult && _viewer.Layer != null && _viewer.Layer.Live != null) ShowDefished();
+        }
+
+        private async void Upload(PixelImage photo)
+        {
+            try
+            {
+                await _liveGpu.SetPhotoAsync(photo);
+            }
+            catch (Exception e)
+            {
+                _live.Error = "Could not put the photo on the GPU: " + e.Message;
+                Debug.LogException(e);
+                _app.ShowError(_live.Error + " The panel shows a small preview instead.");
+            }
+        }
+
+        /// <summary>The geometry and settings a defished layer was made with (to map the view between it and the original).</summary>
+        private bool MadeWith(ImageLayer layer, out DefishGeometry g, out DefishSettings s)
+        {
+            g = null;
+            s = null;
+            if (layer == null) return false;
+            if (ReferenceEquals(layer, _liveLayer) && _live != null && _live.Plan != null)
+            {
+                g = _live.Plan.Geometry;
+                s = _liveSettings;
+            }
+            else if (ReferenceEquals(layer, _resultLayer))
+            {
+                g = _resultGeometry;
+                s = _resultSettings;
+            }
+            return g != null && s != null;
+        }
+
+        /// <summary>The live preview as the viewer draws it: the current plan, rendered on the GPU.</summary>
+        private sealed class LivePicture : ILivePicture
+        {
+            private readonly GpuLiveView _gpu;
+            public LiveViewPlan Plan;
+            public string Error;
+
+            public LivePicture(GpuLiveView gpu)
+            {
+                _gpu = gpu;
+            }
+
+            public Texture Render(int width, int height, double offsetX, double offsetY, double scale, bool wholePixels)
+            {
+                if (Plan == null || Error != null) return null;
+                try
+                {
+                    return _gpu.Render(Plan, width, height, offsetX, offsetY, scale, wholePixels);
+                }
+                catch (Exception e)
+                {
+                    Error = "The live preview failed: " + e.Message;
+                    Debug.LogException(e);
+                    return null;
+                }
+            }
+        }
 
         // ============================================================================ main area
 
@@ -103,11 +275,12 @@ namespace FisheyeFriend.App
             GUI.enabled = true;
 
             GUILayout.Space(ui.S(10));
-            bool hasResult = _result != null;
-            if (GUILayout.Button(new GUIContent("Original", "Show the fisheye photo (Space or Tab toggles)"), !_showResult || !hasResult ? ui.ButtonSelected : ui.Button, GUILayout.Width(ui.S(84))))
+            bool hasDefished = DefishedLayer != null;
+            if (GUILayout.Button(new GUIContent("Original", "Show the fisheye photo (Space or Tab toggles)"), !_showResult || !hasDefished ? ui.ButtonSelected : ui.Button, GUILayout.Width(ui.S(84))))
                 SetShowResult(false);
-            GUI.enabled = hasResult;
-            if (GUILayout.Button(new GUIContent("Defished", "Show the result (Space or Tab toggles)"), _showResult && hasResult ? ui.ButtonSelected : ui.Button, GUILayout.Width(ui.S(84))))
+            GUI.enabled = hasDefished;
+            if (GUILayout.Button(new GUIContent("Defished", "Show the defished photo (Space or Tab toggles): the result, or with the GPU a live preview of the settings until Defish makes it"),
+                    _showResult && hasDefished ? ui.ButtonSelected : ui.Button, GUILayout.Width(ui.S(84))))
                 SetShowResult(true);
             GUI.enabled = true;
 
@@ -125,9 +298,17 @@ namespace FisheyeFriend.App
         private void DrawStatus(Rect r, UiStyles ui)
         {
             ui.Fill(r, UiStyles.Hex(0x1D1F22));
-            var img = _viewer.Layer != null ? _viewer.Layer.Image : null;
+            var shown = _viewer.Layer;
+            var img = shown != null ? shown.Image : null;
             string text;
-            if (img == null)
+            if (shown != null && shown.Live != null)
+            {
+                text = "Defished, live preview  ·  " + shown.Width + " x " + shown.Height + "  ·  " + Path.GetFileName(_path);
+                var lh = _viewer.Hover;
+                if (lh.HasValue) text += "  ·  (" + lh.Value.x + ", " + lh.Value.y + ")";
+                text += "  ·  Defish (Ctrl/Cmd+Enter) for the full-quality result";
+            }
+            else if (img == null)
             {
                 text = "No image";
             }
@@ -174,13 +355,18 @@ namespace FisheyeFriend.App
             GUI.enabled = _original != null && !_app.Projection.Failed;
             GUILayout.Space(ui.S(6));
             GUILayout.BeginHorizontal();
+            if (Event.current.type == EventType.Layout) _rawShown = IsRaw;
+            var shown = _rawShown ? _saveFormatRaw : _saveFormat;
             GUILayout.Label("Save as", ui.Label, GUILayout.Width(ui.S(60)));
-            if (GUILayout.Button(new GUIContent("JPG", "JPEG at maximum quality: Q100, 4:4:4, optimised Huffman"), _saveFormat == FileDialogs.SaveFormat.Jpeg ? ui.ButtonSelected : ui.Button))
+            if (GUILayout.Button(new GUIContent("JPG", "JPEG at maximum quality: Q100, 4:4:4, optimised Huffman"), shown == FileDialogs.SaveFormat.Jpeg ? ui.ButtonSelected : ui.Button))
                 SetSaveFormat(FileDialogs.SaveFormat.Jpeg);
-            if (GUILayout.Button(new GUIContent("PNG", "Lossless PNG; 16-bit sources stay 16-bit"), _saveFormat == FileDialogs.SaveFormat.Png ? ui.ButtonSelected : ui.Button))
+            if (GUILayout.Button(new GUIContent("PNG", "Lossless PNG; 16-bit sources stay 16-bit"), shown == FileDialogs.SaveFormat.Png ? ui.ButtonSelected : ui.Button))
                 SetSaveFormat(FileDialogs.SaveFormat.Png);
-            if (GUILayout.Button(new GUIContent("TIFF", "Lossless TIFF (ZIP compression); 16-bit sources stay 16-bit"), _saveFormat == FileDialogs.SaveFormat.Tiff ? ui.ButtonSelected : ui.Button))
+            if (GUILayout.Button(new GUIContent("TIFF", "Lossless TIFF (ZIP compression); 16-bit sources stay 16-bit"), shown == FileDialogs.SaveFormat.Tiff ? ui.ButtonSelected : ui.Button))
                 SetSaveFormat(FileDialogs.SaveFormat.Tiff);
+            if (_rawShown && GUILayout.Button(new GUIContent("DNG", "Linear DNG for raw editors (Lightroom, Camera Raw, Capture One): the camera's colours in linear light, 16-bit, white balance still adjustable"),
+                    shown == FileDialogs.SaveFormat.Dng ? ui.ButtonSelected : ui.Button))
+                SetSaveFormat(FileDialogs.SaveFormat.Dng);
             GUILayout.EndHorizontal();
             if (GUILayout.Button(new GUIContent("Save As…", "Save the defished photo (Ctrl/Cmd+S). Defishes first if needed."), ui.Button))
                 _app.Defer(SaveAs);
@@ -192,11 +378,23 @@ namespace FisheyeFriend.App
 
         private void SetSaveFormat(FileDialogs.SaveFormat f)
         {
+            if (_rawShown)
+            {
+                _saveFormatRaw = f;
+                Prefs.SetString("SaveFormatRaw", f.ToString());
+                return;
+            }
             _saveFormat = f;
             Prefs.SetString("SaveFormat", f.ToString());
         }
 
-        /// <summary>A save format from the config ("jpg", "png", "tif") or the prefs ("Jpeg", "Png", "Tiff").</summary>
+        /// <summary>Whether the open photo was developed from a camera raw (it can then be saved as DNG).</summary>
+        private bool IsRaw => _original != null && _original.Metadata != null && _original.Metadata.Raw != null;
+
+        /// <summary>The format Save As uses for the open photo.</summary>
+        private FileDialogs.SaveFormat SaveFormatNow => IsRaw ? _saveFormatRaw : _saveFormat;
+
+        /// <summary>A save format from the config ("jpg", "png", "tif", "dng") or the prefs ("Jpeg", "Png", "Tiff", "Dng").</summary>
         private static FileDialogs.SaveFormat ParseSaveFormat(string s, FileDialogs.SaveFormat fallback)
         {
             switch ((s ?? "").Trim().TrimStart('.').ToLowerInvariant())
@@ -209,6 +407,8 @@ namespace FisheyeFriend.App
                 case "tif":
                 case "tiff":
                     return FileDialogs.SaveFormat.Tiff;
+                case "dng":
+                    return FileDialogs.SaveFormat.Dng;
                 default:
                     return fallback;
             }
@@ -216,28 +416,33 @@ namespace FisheyeFriend.App
 
         private static ImageFileFormat FileFormat(FileDialogs.SaveFormat f)
         {
-            return f == FileDialogs.SaveFormat.Png ? ImageFileFormat.Png : f == FileDialogs.SaveFormat.Tiff ? ImageFileFormat.Tiff : ImageFileFormat.Jpeg;
+            return f == FileDialogs.SaveFormat.Png ? ImageFileFormat.Png : f == FileDialogs.SaveFormat.Tiff ? ImageFileFormat.Tiff :
+                f == FileDialogs.SaveFormat.Dng ? ImageFileFormat.Dng : ImageFileFormat.Jpeg;
         }
 
         private void SetShowResult(bool show)
         {
-            bool target = show && _result != null;
-            var layer = target ? _resultLayer : _originalLayer;
+            _turnPending = false;
+            var defished = DefishedLayer;
+            bool target = show && defished != null;
+            var layer = target ? defished : _originalLayer;
             if (layer == null) return;
             // Keep the same part of the scene under the view: the projection moves it, so map the view centre through it.
             double cx = 0, cy = 0;
             bool mapped = false;
-            if (target != _showResult && _viewer.Layer != null && _resultGeometry != null && _resultSettings != null)
+            DefishGeometry g;
+            DefishSettings s;
+            if (target != _showResult && _viewer.Layer != null)
             {
                 double x, y;
                 _viewer.GetCentre(out x, out y);
-                if (target)
+                if (target && MadeWith(layer, out g, out s))
                 {
-                    mapped = Defisher.PhotoToResult(_resultGeometry, _original, _resultSettings, x - 0.5, y - 0.5, out cx, out cy);
+                    mapped = Defisher.PhotoToResult(g, _original, s, x - 0.5, y - 0.5, out cx, out cy);
                 }
-                else
+                else if (!target && MadeWith(_viewer.Layer, out g, out s))
                 {
-                    Defisher.ResultToPhoto(_resultGeometry, _original, _resultSettings, x - 0.5, y - 0.5, out cx, out cy);
+                    Defisher.ResultToPhoto(g, _original, s, x - 0.5, y - 0.5, out cx, out cy);
                     mapped = true;
                 }
             }
@@ -404,16 +609,16 @@ namespace FisheyeFriend.App
                 _progress.BeginStage("Preparing view", 0.85f, 0.15f);
                 var layer = await ImageLayer.CreateAsync(result);
                 var previous = _resultLayer;
-                bool wasShowingResult = _showResult && previous != null;
+                bool wasShowingDefished = _showResult && _viewer.Layer != null && !ReferenceEquals(_viewer.Layer, _originalLayer);
                 _result = result;
                 _resultLayer = layer;
                 _resultSettings = settings;
                 _resultGeometry = g;
                 _lastSaved = null;
-                if (wasShowingResult)
+                if (wasShowingDefished)
                 {
-                    // Compare results of different settings at the same spot.
-                    _viewer.Show(_resultLayer, true);
+                    // Compare results of different settings (or the live preview and the result) at the same spot.
+                    ShowDefished();
                 }
                 else
                 {
@@ -467,17 +672,18 @@ namespace FisheyeFriend.App
                 if (!ResultIsCurrent) return;
             }
             string dir = Prefs.GetString("SaveDir", Path.GetDirectoryName(_path));
-            string ext = ImageIO.DefaultExtension(FileFormat(_saveFormat));
+            var saveFormat = SaveFormatNow;
+            string ext = ImageIO.DefaultExtension(FileFormat(saveFormat));
             string suffix = string.IsNullOrEmpty(_app.Config.batchFileSuffix) ? "_defished" : _app.Config.batchFileSuffix;
             string name = Path.GetFileNameWithoutExtension(_path) + suffix + ext;
-            string target = await FileDialogs.SaveImageAsync("Save defished photo", dir, name, _saveFormat);
+            string target = await FileDialogs.SaveImageAsync("Save defished photo", dir, name, saveFormat);
             if (string.IsNullOrEmpty(target)) return;
 
             // The extension the user typed wins; with none, use the selected format.
             var fmt = ImageIO.FormatFromExtension(target);
             if (fmt == ImageFileFormat.Unknown)
             {
-                fmt = FileFormat(_saveFormat);
+                fmt = FileFormat(saveFormat);
                 target += ImageIO.DefaultExtension(fmt);
             }
             if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(_path), StringComparison.OrdinalIgnoreCase))
@@ -499,7 +705,7 @@ namespace FisheyeFriend.App
                 });
                 Prefs.SetString("SaveDir", Path.GetDirectoryName(target));
                 _lastSaved = Path.GetFileName(target);
-                _app.ShowInfo("Saved " + target + (fmt == ImageFileFormat.Jpeg ? " (JPEG Q100, 4:4:4)" : fmt == ImageFileFormat.Tiff ? " (TIFF, " + img.BitDepth + "-bit, ZIP)" : " (PNG)"));
+                _app.ShowInfo("Saved " + target + (fmt == ImageFileFormat.Jpeg ? " (JPEG Q100, 4:4:4)" : fmt == ImageFileFormat.Tiff ? " (TIFF, " + img.BitDepth + "-bit, ZIP)" : fmt == ImageFileFormat.Dng ? " (DNG, linear, 16-bit)" : " (PNG)"));
             }
             catch (Exception e)
             {
@@ -516,6 +722,9 @@ namespace FisheyeFriend.App
             if (_originalLayer != null) _originalLayer.Dispose();
             if (_resultLayer != null) _resultLayer.Dispose();
             _originalLayer = _resultLayer = null;
+            _liveLayer = null;
+            _liveSettings = null;
+            if (_live != null) _live.Plan = null;
             _viewer.Show(null, false);
         }
 
@@ -523,6 +732,7 @@ namespace FisheyeFriend.App
         {
             if (_cts != null) _cts.Cancel();
             DisposeLayers();
+            if (_liveGpu != null) _liveGpu.Dispose();
         }
     }
 

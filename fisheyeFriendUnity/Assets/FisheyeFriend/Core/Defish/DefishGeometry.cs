@@ -218,6 +218,9 @@ namespace FisheyeFriend.Core.Defish
         /// <summary>Normalised u and v of the cell size (the grid's spacing).</summary>
         public double CellU => _hu;
         public double CellV => _hv;
+        /// <summary>Normalised u and v of the first node (the grid starts a margin outside the frame).</summary>
+        public double OriginU => _u0;
+        public double OriginV => _v0;
 
         /// <summary>The photo point (normalised) stored at node <paramref name="index"/> (row by row).</summary>
         public void Node(int index, out float s, out float t)

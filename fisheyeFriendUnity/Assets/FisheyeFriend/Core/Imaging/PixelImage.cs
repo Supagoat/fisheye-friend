@@ -10,6 +10,10 @@ namespace FisheyeFriend.Core.Imaging
         Png = 1,
         Jpeg = 2,
         Tiff = 3,
+        /// <summary>Sony's camera raw: read (developed), never written; a photo opened from one is saved as DNG.</summary>
+        Arw = 4,
+        /// <summary>Adobe's raw format: the apps write (and read) linear DNGs.</summary>
+        Dng = 5,
     }
 
     /// <summary>
@@ -93,7 +97,8 @@ namespace FisheyeFriend.Core.Imaging
                 case 3: model = "RGB"; break;
                 default: model = "RGBA"; break;
             }
-            return Width + " x " + Height + " " + model + " " + BitDepth + "-bit";
+            var raw = Metadata != null ? Metadata.Raw : null;
+            return Width + " x " + Height + " " + model + " " + BitDepth + "-bit" + (raw != null ? ", raw (" + raw.Source + ")" : "");
         }
 
         /// <summary>A new, blank image with the same channel layout, depth, format and a copy of the metadata.</summary>
@@ -128,6 +133,7 @@ namespace FisheyeFriend.Core.Imaging
         /// <summary>
         /// Writes a top-down RGBA32 copy of rows [y0, y0+rows) and columns [x0, x0+cols) into dst
         /// (cols*rows*4 bytes). Gray is expanded, missing alpha is opaque, 16-bit is rounded to 8-bit.
+        /// A picture developed from a raw (<see cref="ImageMetadata.Raw"/>) is rendered to sRGB.
         /// Used for display.
         /// </summary>
         public void CopyToRgba32(int x0, int y0, int cols, int rows, byte[] dst, bool flipVertically)
@@ -135,6 +141,12 @@ namespace FisheyeFriend.Core.Imaging
             if (x0 < 0 || y0 < 0 || cols <= 0 || rows <= 0 || x0 + cols > Width || y0 + rows > Height)
                 throw new ArgumentOutOfRangeException("Region is outside the image.");
             if (dst.Length < cols * rows * 4) throw new ArgumentException("Destination is too small.");
+            var raw = Metadata != null ? Metadata.Raw : null;
+            if (raw != null && Channels >= 3)
+            {
+                CopyRawToRgba32(raw, x0, y0, cols, rows, dst, flipVertically);
+                return;
+            }
             int ch = Channels;
             Parallel.For(0, rows, r =>
             {
@@ -169,6 +181,51 @@ namespace FisheyeFriend.Core.Imaging
                             default: dst[d] = To8(a[s]); dst[d + 1] = To8(a[s + 1]); dst[d + 2] = To8(a[s + 2]); dst[d + 3] = To8(a[s + 3]); break;
                         }
                     }
+                }
+            });
+        }
+
+        /// <summary>CopyToRgba32 for a picture developed from a raw: its camera colours turned into sRGB for display.</summary>
+        private void CopyRawToRgba32(RawInfo raw, int x0, int y0, int cols, int rows, byte[] dst, bool flipVertically)
+        {
+            var md = raw.CameraToSrgb();
+            float m0 = (float)md[0], m1 = (float)md[1], m2 = (float)md[2], m3 = (float)md[3], m4 = (float)md[4],
+                m5 = (float)md[5], m6 = (float)md[6], m7 = (float)md[7], m8 = (float)md[8];
+            bool deep = BitDepth == 16;
+            var dec = deep ? RawColor.Decode16 : RawColor.Decode8;
+            var enc = RawColor.Encode8;
+            var a16 = Data16;
+            var a8 = Data8;
+            int ch = Channels;
+            bool alpha = ch == 4;
+            Parallel.For(0, rows, r =>
+            {
+                int sy = y0 + r;
+                int dy = flipVertically ? rows - 1 - r : r;
+                int d = dy * cols * 4;
+                int s = (sy * Width + x0) * ch;
+                for (int x = 0; x < cols; x++, s += ch, d += 4)
+                {
+                    float cr, cg, cb;
+                    byte a;
+                    if (deep)
+                    {
+                        cr = dec[a16[s]];
+                        cg = dec[a16[s + 1]];
+                        cb = dec[a16[s + 2]];
+                        a = alpha ? To8(a16[s + 3]) : (byte)255;
+                    }
+                    else
+                    {
+                        cr = dec[a8[s]];
+                        cg = dec[a8[s + 1]];
+                        cb = dec[a8[s + 2]];
+                        a = alpha ? a8[s + 3] : (byte)255;
+                    }
+                    dst[d] = enc[RawColor.Step(m0 * cr + m1 * cg + m2 * cb)];
+                    dst[d + 1] = enc[RawColor.Step(m3 * cr + m4 * cg + m5 * cb)];
+                    dst[d + 2] = enc[RawColor.Step(m6 * cr + m7 * cg + m8 * cb)];
+                    dst[d + 3] = a;
                 }
             });
         }
@@ -219,6 +276,12 @@ namespace FisheyeFriend.Core.Imaging
         /// </summary>
         public int SourceOrientation;
 
+        /// <summary>
+        /// Set for a picture developed from a camera raw file: its samples are then camera colours (see <see cref="RawInfo"/>),
+        /// shown and saved as JPEG, PNG or TIFF rendered to sRGB, and saved as DNG as they are.
+        /// </summary>
+        public RawInfo Raw;
+
         public ImageMetadata Clone()
         {
             var m = new ImageMetadata
@@ -226,6 +289,7 @@ namespace FisheyeFriend.Core.Imaging
                 IccProfile = IccProfile != null ? (byte[])IccProfile.Clone() : null,
                 Exif = Exif != null ? (byte[])Exif.Clone() : null,
                 SourceOrientation = SourceOrientation,
+                Raw = Raw != null ? Raw.Clone() : null,
             };
             if (PngChunks != null)
                 foreach (var c in PngChunks)

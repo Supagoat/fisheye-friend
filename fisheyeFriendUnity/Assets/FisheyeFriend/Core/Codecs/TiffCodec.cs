@@ -36,8 +36,10 @@ namespace FisheyeFriend.Core.Codecs
     ///
     /// Writes little-endian, interleaved, 8 or 16 bits as the image is, in strips of about 1 MB, ZIP-compressed with the
     /// predictor (or uncompressed), with straight (unassociated) alpha.
+    ///
+    /// The TIFF-based raw formats (Sony ARW, DNG) are in TiffCodec.Raw.cs.
     /// </summary>
-    public static class TiffCodec
+    public static partial class TiffCodec
     {
         // ---- tags
         private const int TagNewSubfileType = 254;

@@ -1,0 +1,4 @@
+# the real photos (86 and 43 MB; see make_raw_tests.py) and the DNGs the tests write
+real/*.ARW
+real/*.arw
+written/

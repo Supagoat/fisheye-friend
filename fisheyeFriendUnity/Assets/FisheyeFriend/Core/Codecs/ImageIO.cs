@@ -4,19 +4,20 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using FisheyeFriend.Core.Imaging;
+using FisheyeFriend.Core.Raw;
 
 namespace FisheyeFriend.Core.Codecs
 {
-    /// <summary>Format detection and encoding to the output formats (PNG / max-quality JPEG / TIFF).</summary>
+    /// <summary>Format detection and encoding to the output formats (PNG / max-quality JPEG / TIFF / linear DNG).</summary>
     public static class ImageIO
     {
-        public static readonly string[] SupportedExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
+        public static readonly string[] SupportedExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".arw", ".dng" };
 
         public static ImageFileFormat DetectFormat(byte[] data)
         {
             if (PngCodec.IsPng(data)) return ImageFileFormat.Png;
             if (JpegInfo.IsJpeg(data)) return ImageFileFormat.Jpeg;
-            if (TiffCodec.IsTiff(data)) return ImageFileFormat.Tiff;
+            if (TiffCodec.IsTiff(data)) return TiffCodec.RawKind(data);       // TIFF, or a raw built on it (ARW, DNG)
             return ImageFileFormat.Unknown;
         }
 
@@ -26,7 +27,15 @@ namespace FisheyeFriend.Core.Codecs
             if (ext == ".png") return ImageFileFormat.Png;
             if (ext == ".jpg" || ext == ".jpeg") return ImageFileFormat.Jpeg;
             if (ext == ".tif" || ext == ".tiff") return ImageFileFormat.Tiff;
+            if (ext == ".arw") return ImageFileFormat.Arw;
+            if (ext == ".dng") return ImageFileFormat.Dng;
             return ImageFileFormat.Unknown;
+        }
+
+        /// <summary>The format a photo read as <paramref name="input"/> is saved in when it keeps its format: a camera raw becomes a DNG.</summary>
+        public static ImageFileFormat OutputFormatFor(ImageFileFormat input)
+        {
+            return input == ImageFileFormat.Arw ? ImageFileFormat.Dng : input;
         }
 
         public static bool IsSupportedPath(string path)
@@ -36,7 +45,8 @@ namespace FisheyeFriend.Core.Codecs
 
         public static string DefaultExtension(ImageFileFormat f)
         {
-            return f == ImageFileFormat.Png ? ".png" : f == ImageFileFormat.Tiff ? ".tif" : ".jpg";
+            return f == ImageFileFormat.Png ? ".png" : f == ImageFileFormat.Tiff ? ".tif" : f == ImageFileFormat.Dng ? ".dng" :
+                f == ImageFileFormat.Arw ? ".arw" : ".jpg";
         }
 
         /// <summary>
@@ -96,7 +106,8 @@ namespace FisheyeFriend.Core.Codecs
 
         /// <summary>
         /// Encodes an image. JPEG is always written at maximum quality (Q100, 4:4:4, optimised Huffman); TIFF is
-        /// lossless (ZIP), at the image's bit depth.
+        /// lossless (ZIP), at the image's bit depth. A picture developed from a camera raw is written as a linear DNG as it is,
+        /// and rendered to sRGB for the other formats.
         /// EXIF pixel-dimension tags are updated to the image's size and the embedded EXIF thumbnail (a stale,
         /// squeezed copy) is unlinked; ICC/EXIF/ancillary data is otherwise preserved.
         /// </summary>
@@ -124,8 +135,13 @@ namespace FisheyeFriend.Core.Codecs
 
         private static byte[] EncodeRaw(PixelImage img, ImageFileFormat format)
         {
+            if (format != ImageFileFormat.Dng && img.Metadata != null && img.Metadata.Raw != null) img = RawDevelop.RenderSrgb(img);
             switch (format)
             {
+                case ImageFileFormat.Dng:
+                    return TiffCodec.EncodeDng(img);
+                case ImageFileFormat.Arw:
+                    throw new NotSupportedException("Sony ARW files can't be written; save as DNG, the raw format editors read.");
                 case ImageFileFormat.Png:
                     return PngCodec.Encode(img);
                 case ImageFileFormat.Jpeg:
